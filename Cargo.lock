@@ -183,7 +183,7 @@ version = "1.0.0"
 dependencies = [
  "history",
  "model",
- "palette 0.1.0",
+ "palette 1.0.0",
  "probe",
  "serde",
  "serde_json",
@@ -199,7 +199,7 @@ dependencies = [
  "history",
  "meters",
  "model",
- "palette 0.1.0",
+ "palette 1.0.0",
  "probe",
  "records",
  "render",
@@ -757,15 +757,6 @@ dependencies = [
 
 [[package]]
 name = "palette"
-version = "1.0.0"
-dependencies = [
- "model",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "palette"
 version = "0.7.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ddeed8580d347d2abf3dcf06a5f0b3dc020258338526b277847cd4248a70fc64"
@@ -774,6 +765,15 @@ dependencies = [
  "libm",
  "palette_derive",
  "palette_math",
+]
+
+[[package]]
+name = "palette"
+version = "1.0.0"
+dependencies = [
+ "model",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
@@ -976,7 +976,7 @@ version = "1.0.0"
 dependencies = [
  "ab_glyph",
  "model",
- "palette 0.1.0",
+ "palette 1.0.0",
  "tiny-skia",
 ]
 
