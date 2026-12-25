@@ -1,5 +1,5 @@
 //! The named pipe between the command line and the tray: one per user and logon session,
-//! which only that user can create, open or serve (ADR 0024). The checks follow Tailscale's
+//! which only that user can create, open or serve (win ADR 0024). The checks follow Tailscale's
 //! `safesocket/pipe_windows.go`:
 //! https://github.com/tailscale/tailscale/blob/af9bfa07c3425b144330f6fa61bc0221f930dd95/safesocket/pipe_windows.go
 

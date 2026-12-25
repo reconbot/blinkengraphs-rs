@@ -167,7 +167,7 @@ pub trait Transport: Send + Sync + 'static {
         let _ = (via, to, url, timeout);
         Sent::Lost
     }
-    /// A TCP Hop Trace up to `max_ttl`, or `None` where it can't run (ADR 0006).
+    /// A TCP Hop Trace up to `max_ttl`, or `None` where it can't run (win ADR 0006).
     fn tcp_trace(
         &self,
         via: Option<&Link>,

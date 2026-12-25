@@ -1,5 +1,5 @@
 //! How blinkengraphs' programs talk: the command line (`blinkengraphs.exe`), the tray
-//! (`blinkengraphs-tray.exe`) and, later, the service (ADR 0024, ADR 0025).
+//! (`blinkengraphs-tray.exe`) and, later, the service (win ADR 0024, win ADR 0025).
 //!
 //! One JSON object per line over a named pipe. Each side first sends a [`Hello`]; the
 //! [`Hello`] and [`Request::Quit`] never change, so any two versions can always identify each
@@ -171,7 +171,7 @@ pub fn agree(a: &Hello, b: &Hello) -> Option<u32> {
     (low <= high).then_some(high)
 }
 
-/// What the command line does on meeting a tray (ADR 0024).
+/// What the command line does on meeting a tray (win ADR 0024).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Meeting {
     Proceed,

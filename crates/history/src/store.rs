@@ -55,7 +55,7 @@ impl Store {
                 .ok()?;
             }
             // NORMAL: a commit survives a crash or kill; power loss costs at most the last few
-            // (research 07 §5).
+            // (win research 07 §5).
             c.execute_batch(&format!(
                 "PRAGMA journal_mode=WAL;
                  PRAGMA synchronous=NORMAL;

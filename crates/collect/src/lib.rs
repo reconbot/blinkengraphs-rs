@@ -64,7 +64,7 @@ impl Collector {
         s
     }
 
-    /// Top `limit` processes by CPU plus top `limit` by memory; only called while the Panel is open (ADR 0003).
+    /// Top `limit` processes by CPU plus top `limit` by memory; only called while the Panel is open (win ADR 0003).
     /// CPU and disk rates are over the time since the previous call, so the first call reports zero CPU.
     pub fn processes(&mut self, limit: usize) -> Vec<ProcessRow> {
         self.inner.processes(limit)
@@ -98,7 +98,7 @@ mod smoke {
 }
 
 /// Seconds the machine has spent asleep since boot: interrupt time counts sleep and the
-/// unbiased one doesn't (research 07 §1). A jump between two readings is a suspend that sent
+/// unbiased one doesn't (win research 07 §1). A jump between two readings is a suspend that sent
 /// no notice, such as a critical one. 0 where neither Windows nor Linux says.
 pub fn slept_s() -> f64 {
     #[cfg(windows)]

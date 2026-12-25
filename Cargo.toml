@@ -1,0 +1,28 @@
+[workspace]
+resolver = "3"
+members = ["crates/*", "tools/*"]
+
+[workspace.package]
+version = "0.1.0" # x-release-please-version
+edition = "2024"
+license = "MIT"
+
+[workspace.dependencies]
+model = { path = "crates/model" }
+render = { path = "crates/render" }
+palette = { path = "crates/palette" }
+fixtures = { path = "crates/fixtures" }
+config = { path = "crates/config" }
+history = { path = "crates/history" }
+records = { path = "crates/records" }
+verdict = { path = "crates/verdict" }
+collect = { path = "crates/collect" }
+probe = { path = "crates/probe" }
+netdev = { path = "crates/netdev" }
+meters = { path = "crates/meters" }
+engine = { path = "crates/engine" }
+ipc = { path = "crates/ipc" }
+tiny-skia = "0.11"
+serde = { version = "1", features = ["derive"] }
+toml = "0.9"
+serde_json = "1"

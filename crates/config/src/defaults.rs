@@ -1,5 +1,5 @@
-//! Shared defaults from the pinned spec (`spec/defaults.json`) with this platform's
-//! `defaults.override.json` merged over them, per the spec's `rules/defaults.md`.
+//! Shared defaults from the pinned spec (`spec/defaults.json`) with the app's
+//! `defaults.override.json` merged over them, per the spec's `rules/defaults.md` (ADR 0002).
 
 use serde::Deserialize;
 use serde_json::Value;
@@ -8,10 +8,7 @@ const SHARED: &str = include_str!(concat!(
     env!("CARGO_MANIFEST_DIR"),
     "/../../spec/defaults.json"
 ));
-const OVERRIDE: &str = include_str!(concat!(
-    env!("CARGO_MANIFEST_DIR"),
-    "/../../defaults.override.json"
-));
+const OVERRIDE: &str = include_str!(concat!(env!("OUT_DIR"), "/defaults.override.json"));
 
 /// Merges `over` onto `base`: objects merge key by key, a `null` member removes the key,
 /// and anything else replaces the base value whole.
@@ -89,10 +86,15 @@ pub struct HistoryDefaults {
     pub recent_window_s: u64,
     /// A1, A2, A3 in order (spec `rules/history.md`, Archives).
     pub archives: Vec<ArchiveDefaults>,
-    /// How long a Pause outlasts the resume. Windows' own, from `defaults.override.json` (ADR 0019).
+    /// How long a Pause outlasts the resume. The spec leaves it to each platform (win ADR 0019).
+    #[serde(default = "settle_s")]
     pub settle_s: f64,
     /// Nothing is measured this long after a wake or a launch at sign-in (spec `rules/history.md`, Pauses).
     pub wake_delay_s: f64,
+}
+
+fn settle_s() -> f64 {
+    2.0
 }
 
 #[derive(Debug, Deserialize)]

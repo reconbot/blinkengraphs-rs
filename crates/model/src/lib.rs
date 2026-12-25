@@ -410,7 +410,7 @@ pub enum Pressure {
 impl Pressure {
     /// Windows reports no level, so it is derived from commit charge: at 90% of the commit
     /// limit processes start failing to commit memory (spec `rules/verdict.md`). Linux reports
-    /// none either, and counts RAM and swap in use instead (ADR 0053).
+    /// none either, and counts RAM and swap in use instead (ADR 0003).
     pub fn from_commit(commit_pct: f64) -> Pressure {
         if commit_pct >= 90.0 {
             Pressure::Critical
@@ -546,7 +546,7 @@ impl LinkKind {
             6 => LinkKind::Ethernet,
             71 => LinkKind::WiFi,
             // PPP, tunnel, and the proprietary virtual type Wintun and WireGuard report
-            // (research 07 §4).
+            // (win research 07 §4).
             23 | 53 | 131 => LinkKind::Vpn,
             // IF_TYPE_WWANPP and IF_TYPE_WWANPP2: mobile broadband over GSM and CDMA.
             243 | 244 => LinkKind::Cellular,
@@ -605,8 +605,9 @@ pub struct ProbeStat {
     pub jitter_ms: Option<f32>,
 }
 
-/// This build's version: `BLINKENGRAPHS_VERSION` when the release workflow sets it, such as
-/// `5.0.0` or `5.0.0-prerelease.123` (ADR 0027), else the crate's.
+/// The app's version: `BLINKENGRAPHS_VERSION`, from its `.cargo/config.toml` or its release
+/// workflow, such as `5.0.0` or `5.0.0-prerelease.123` (ADR 0002). This crate's own only when
+/// built outside an app.
 pub const VERSION: &str = match option_env!("BLINKENGRAPHS_VERSION") {
     Some(v) => v,
     None => env!("CARGO_PKG_VERSION"),

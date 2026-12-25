@@ -111,7 +111,7 @@ impl Icmp {
     /// https://learn.microsoft.com/windows/win32/api/icmpapi/nf-icmpapi-icmpsendecho2
     /// https://learn.microsoft.com/windows/win32/api/icmpapi/nf-icmpapi-icmp6sendecho2
     /// With `via`, echoes leave from its addresses. Under Windows' default strong host model a
-    /// source address confines the route lookup to its interface (research 07 §3; unverified
+    /// source address confines the route lookup to its interface (win research 07 §3; unverified
     /// through a full-tunnel VPN).
     pub fn batch(
         &self,
@@ -237,7 +237,7 @@ impl Icmp {
                     Box::leak(r.addrs);
                     return Sent::Lost;
                 }
-                // WFP's block fails the send with IP_GENERAL_FAILURE (research 08 §5).
+                // WFP's block fails the send with IP_GENERAL_FAILURE (win research 08 §5).
                 if r.failed == Some(IP_GENERAL_FAILURE) {
                     return Sent::Denied;
                 }
@@ -323,7 +323,7 @@ pub enum Connect {
         after: Duration,
     },
     Lost,
-    /// A firewall refused the connect (`WSAEACCES`; research 08 §5).
+    /// A firewall refused the connect (`WSAEACCES`; win research 08 §5).
     Denied,
 }
 
@@ -408,7 +408,7 @@ fn icmp_error_source(raw: SOCKET) -> Option<IpAddr> {
     sockaddr_inet(&info.srcaddress).filter(|a| !a.is_unspecified())
 }
 
-/// Unverified technique (ADR 0006); a hop whose ICMP error carries no source reports `addr: None`.
+/// Unverified technique (win ADR 0006); a hop whose ICMP error carries no source reports `addr: None`.
 pub fn tcp_trace(
     via: Option<&Link>,
     ip: Ipv4Addr,
@@ -487,7 +487,7 @@ fn route_via(luid: Option<u64>, to: IpAddr) -> Option<MIB_IPFORWARD_ROW2> {
 
 /// Whether `link` routes `to`: the best route constrained to its interface exists and leaves
 /// through it. Unverified whether GetBestRoute2 errs or answers with another interface when
-/// the one asked for has no route (research 07 §4), so the interface is checked as well.
+/// the one asked for has no route (win research 07 §4), so the interface is checked as well.
 pub(crate) fn routes(link: &Link, to: IpAddr) -> bool {
     route_via(Some(link.id.luid), to)
         .is_some_and(|r| unsafe { r.InterfaceLuid.Value } == link.id.luid)
@@ -804,7 +804,7 @@ pub(crate) fn captive_hint() -> bool {
 }
 
 /// The body of a `GET` of an `https://` URL, through WinHTTP: Windows' own TLS, certificate
-/// store and proxy settings, and no TLS library in the exe (ADR 0007). `None` unless the
+/// store and proxy settings, and no TLS library in the exe (win ADR 0007). `None` unless the
 /// server answers 200.
 /// https://learn.microsoft.com/windows/win32/winhttp/winhttp-sessions-overview
 pub fn https_get(url: &str, timeout: Duration) -> Option<String> {
@@ -896,7 +896,7 @@ pub fn http(url: &crate::http::Url, timeout: Duration) -> Sent<crate::transport:
     let open = |h: *mut core::ffi::c_void| (!h.is_null()).then(|| Handle(h));
     let w = |s: &str| s.encode_utf16().chain([0]).collect::<Vec<u16>>();
     let (agent, host, verb, path) = (
-        w(concat!("blinkengraphs/", env!("CARGO_PKG_VERSION"))),
+        w(&format!("blinkengraphs/{}", model::VERSION)),
         w(&url.server_name()),
         w("HEAD"),
         w(&url.path),

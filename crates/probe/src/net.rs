@@ -37,7 +37,7 @@ pub fn tcp(via: Option<&Link>, addr: SocketAddr, timeout: Duration) -> Sent<TcpA
     }
 }
 
-/// A firewall that refuses the send outright (WFP's block gives `WSAEACCES`, 10013; research 08
+/// A firewall that refuses the send outright (WFP's block gives `WSAEACCES`, 10013; win research 08
 /// §5) sent nothing, so it is `denied`, not loss (spec `rules/probe-stats.md`).
 pub(crate) fn refused<T>(e: &std::io::Error) -> Sent<T> {
     if e.kind() == ErrorKind::PermissionDenied || e.raw_os_error() == Some(10013) {

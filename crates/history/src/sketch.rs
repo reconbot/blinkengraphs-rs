@@ -1,4 +1,4 @@
-//! Per-minute log-linear histogram (layout "BG-LL5", docs/research/06-quantile-sketch.md).
+//! Per-minute log-linear histogram (layout "BG-LL5", win `docs/research/06-quantile-sketch.md`).
 //!
 //! Index and representative values use only bit extraction and `+ − × ÷`, so every platform
 //! computes identical bits; `ln` has unspecified precision in Rust and differs across libms.

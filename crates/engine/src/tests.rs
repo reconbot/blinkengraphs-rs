@@ -419,7 +419,7 @@ fn a_sleep_with_no_notice_is_found_and_paused() {
 #[test]
 fn a_wall_clock_gap_is_a_sleep_even_when_the_sleep_clock_barely_moves() {
     // Modern Standby keeps the unbiased clock running: a minute asleep reads as about 2 s
-    // (research 08 §5), so a short sleep can count under 1 s.
+    // (win research 08 §5), so a short sleep can count under 1 s.
     let fake = Fake::default();
     let slept = fake.slept.clone();
     let mut m = monitor(fake, false);

@@ -1,4 +1,4 @@
-//! Linux's half of the Transport, with no root and no capabilities (ADR 0053).
+//! Linux's half of the Transport, with no root and no capabilities (ADR 0003).
 
 use crate::{
     http::Url,
@@ -613,7 +613,7 @@ fn request(
         "{verb} {} HTTP/1.1\r\nHost: {}\r\nUser-Agent: blinkengraphs/{}\r\nConnection: close\r\n\r\n",
         url.path,
         url.server_name(),
-        env!("CARGO_PKG_VERSION"),
+        model::VERSION,
     );
     let mut shaken = None;
     let (sent, first, response) = if url.tls {

@@ -140,7 +140,7 @@ pub const DNS_QUERY_NAME: &str = "cloudflare.com";
 pub const SYSTEM_DNS_DOMAIN: &str = "microsoft.com";
 
 /// `<label>.<SYSTEM_DNS_DOMAIN>`, with 12 random `a`–`z`, `0`–`9`: a name no cache holds, so
-/// the resolver must go upstream (spec `rules/probe.md`, ADR 0004).
+/// the resolver must go upstream (spec `rules/probe.md`, spec ADR 0004).
 pub fn random_system_name() -> String {
     use std::hash::{BuildHasher, Hasher};
     use std::sync::atomic::{AtomicU64, Ordering};

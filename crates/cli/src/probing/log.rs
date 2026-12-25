@@ -1,5 +1,5 @@
 //! The probe log: a Result or Skipped record per target per round (spec `rules/records.md`),
-//! as JSON Lines or CSV (ADR 0043).
+//! as JSON Lines or CSV (win ADR 0043).
 
 use super::stats::{Detail, HopAnswer, Kind, PathHop, Reply};
 use records::{At, RESULT_COLUMNS, Status};
@@ -61,7 +61,7 @@ pub fn header() -> String {
 }
 
 /// What a log held: the records `keep` admitted, and how many lines were in the format
-/// before 8.0 (ADR 0032), which aren't replayed.
+/// before 8.0 (win ADR 0032), which aren't replayed.
 #[derive(Debug, Default)]
 pub struct Read {
     pub records: Vec<Record>,

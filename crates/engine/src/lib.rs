@@ -34,7 +34,7 @@ pub struct Shared {
     pub diagnostics_off: bool,
     pub processes: Vec<ProcessRow>,
     pub adapters: Vec<String>,
-    /// The Links up now; Probes go out on the followed one (ADR 0034).
+    /// The Links up now; Probes go out on the followed one (win ADR 0034).
     pub links: Vec<model::Link>,
     /// The Public Address, IPv4 then IPv6 (spec `rules/public-address.md`).
     pub public: Option<[probe::public::Reading; 2]>,
@@ -47,7 +47,7 @@ pub struct Shared {
 
 pub enum Command {
     Reconfigure(Box<Config>),
-    /// Process rows are collected only while the Panel is open (ADR 0003).
+    /// Process rows are collected only while the Panel is open (win ADR 0003).
     PanelOpen(bool),
     /// Save what a restart would lose, reply on the channel, then stop.
     Shutdown(Sender<()>),
@@ -140,7 +140,7 @@ impl Engine {
 }
 
 /// The network Probes that run, bucketed into Prober groups by interval, timeout and Link.
-/// A Probe without `via` goes out on the default-route Link (ADR 0034); one whose `via` names
+/// A Probe without `via` goes out on the default-route Link (win ADR 0034); one whose `via` names
 /// an adapter that isn't up sends nothing. Local and `public` Probes are the Sensors'.
 pub fn groups_on(c: &Config, links: &[model::Link]) -> Vec<ProbeGroup> {
     let default = links
@@ -730,7 +730,7 @@ impl<S: Sensors> Monitor<S> {
     /// grew since the last tick, or as a wall-clock gap between ticks that come every 250 ms
     /// at most; that stretch becomes a Pause after the fact. The gap catches Modern Standby,
     /// where the unbiased clock keeps running and a minute asleep reads as about 2 s
-    /// (research 08 §5). A hang that long also becomes a Pause, which is as true.
+    /// (win research 08 §5). A hang that long also becomes a Pause, which is as true.
     fn catch_missed_sleep(&mut self, wall: f64) {
         let slept = self.sensors.slept_s();
         if let Some((before, last)) = self.slept

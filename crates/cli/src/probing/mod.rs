@@ -32,7 +32,7 @@ pub enum Output {
     Tui,
     /// A line per reply, and a report at the end.
     Plain,
-    /// The log's records, as written to `--log` (ADR 0032).
+    /// The log's records, as written to `--log` (win ADR 0032).
     Records(log::Format),
 }
 

@@ -309,7 +309,7 @@ pub fn detail(section: Section, h: &History, config: &Config, now: u64) -> Strin
         Section::Cpu => format!("CPU {:.0}%", get(Metric::CpuBusy)),
         Section::Memory => format!(
             "{} {:.0}%  RAM {:.0}%  paging in {}/s",
-            // What `MemCommit` holds there (ADR 0053).
+            // What `MemCommit` holds there (ADR 0003).
             if cfg!(target_os = "linux") {
                 "RAM+swap"
             } else {
@@ -350,7 +350,7 @@ pub fn detail(section: Section, h: &History, config: &Config, now: u64) -> Strin
     }
 }
 
-/// What the command line's `status` prints (ADR 0024): the Verdict, each Section's readout,
+/// What the command line's `status` prints (win ADR 0024): the Verdict, each Section's readout,
 /// and each Link's Probe stats over the recent window.
 pub fn status(
     h: &History,

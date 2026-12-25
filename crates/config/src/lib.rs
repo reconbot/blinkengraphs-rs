@@ -11,7 +11,7 @@ use std::{
 };
 
 /// The config layout this build reads. A file without it, or with an older one, predates spec
-/// 10.0.0's URL Probes and is replaced by the defaults, its old copy kept beside it (ADR 0037).
+/// 10.0.0's URL Probes and is replaced by the defaults, its old copy kept beside it (win ADR 0037).
 pub const SCHEMA: u32 = 10;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -137,7 +137,7 @@ pub struct Appearance {
     /// Light or dark for the Panel (spec `CONTEXT.md` Appearance).
     pub mode: Mode,
     /// Light or dark for the Surfaces on the taskbar. Apart from `mode` so a dark Panel doesn't
-    /// draw pale colors on a light taskbar (ADR 0023).
+    /// draw pale colors on a light taskbar (win ADR 0023).
     pub taskbar: Mode,
     /// Spec `CONTEXT.md` Theme. Configs before 5.1 called it `preset`.
     #[serde(alias = "preset")]
@@ -364,7 +364,7 @@ impl Row {
     }
 
     /// `min(interval, max_timeout)` by default. A longer `timeout_ms` is clamped to
-    /// `max_timeout_ms`, which also sets History's grace (ADR 0038).
+    /// `max_timeout_ms`, which also sets History's grace (win ADR 0038).
     pub fn timeout(&self, group_ms: u64, max_timeout_ms: u64) -> Duration {
         let interval = self.interval(group_ms).as_millis() as u64;
         let ms = self
@@ -486,13 +486,13 @@ pub struct HistoryConfig {
     pub archive_days: u32,
 }
 
-/// Checking GitHub for a newer release (ADR 0028).
+/// Checking GitHub for a newer release (win ADR 0028).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Updates {
     /// The tray checks once a day.
     pub check: bool,
-    /// Offer prereleases too: a build of each push to `main` (ADR 0027).
+    /// Offer prereleases too: a build of each push to `main` (win ADR 0027).
     pub prereleases: bool,
 }
 
@@ -880,7 +880,7 @@ impl Config {
 }
 
 /// History's database. Its name carries the layout: History from before spec 10.0.0 keyed
-/// series by the old Probe names, so it starts again in a new file (ADR 0037).
+/// series by the old Probe names, so it starts again in a new file (win ADR 0037).
 pub fn history_db() -> PathBuf {
     dir().join("history-10.db")
 }
@@ -1079,7 +1079,10 @@ mod tests {
     #[test]
     fn the_taskbar_follows_its_own_shade_while_the_panel_is_dark() {
         use palette::Shade::{Dark, Light};
-        let mut a = Config::default().appearance;
+        let mut a = Appearance {
+            mode: Mode::Dark,
+            ..Default::default()
+        };
         assert_eq!(a.palette(Light).shade, Dark);
         assert_eq!(a.taskbar_palette(Light).shade, Light);
         assert_eq!(a.taskbar_palette(Dark).shade, Dark);

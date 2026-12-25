@@ -100,7 +100,7 @@ pub struct Limits {
     /// How long after its `at` a result can still arrive (`archive::grace_s`).
     pub grace_s: u64,
     /// How long after measuring resumes a Pause still lasts, while the network comes back
-    /// (spec `rules/history.md`, Pauses; ADR 0019).
+    /// (spec `rules/history.md`, Pauses; win ADR 0019).
     pub settle_s: f64,
     /// How long nothing is measured after a wake or a launch at sign-in.
     pub wake_delay_s: f64,
@@ -166,7 +166,7 @@ pub struct Storage {
     pub rows: u64,
 }
 
-/// Bytes per stored Row when the database is too young to measure (research 06, synthetic data).
+/// Bytes per stored Row when the database is too young to measure (win research 06, synthetic data).
 const BYTES_PER_ROW: f64 = 94.0;
 
 /// Disk needed to keep `days` of All for `series` keys, from the measured Row size once there is

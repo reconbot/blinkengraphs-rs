@@ -1,5 +1,5 @@
 //! `export` and `series`: read History straight from its database, read-only. Its WAL lets a
-//! reader run beside the tray's writes; the version check is the caller's (ADR 0024).
+//! reader run beside the tray's writes; the version check is the caller's (win ADR 0024).
 
 use history::{Filter, Format};
 use std::io::Write;
