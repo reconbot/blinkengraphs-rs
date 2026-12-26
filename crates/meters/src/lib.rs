@@ -342,15 +342,20 @@ pub fn detail(section: Section, h: &History, config: &Config, now: u64) -> Strin
             };
             let st = summary(h, config, probe, now);
             let v = config.probe_view(probe);
-            let rtt = st
-                .value
-                .map(|r| format!("{} {}", v.aggregate.label(), model::rtt_text(r as f64)))
-                .unwrap_or("no reply".into());
+            let rtt = match st.value {
+                Some(r) => format!("{} {}", v.aggregate.label(), model::rtt_text(r as f64)),
+                // Nothing lost either: refused by the OS, or not sent lately.
+                None if st.loss == 0.0 => {
+                    return format!("{} no recent result", config.probe_name(probe));
+                }
+                None => "no reply".into(),
+            };
+            // The window is the latency's; the loss may cover a longer one.
             format!(
-                "{} {rtt}  {:.0}% loss over {}",
+                "{} {rtt} over {}  {:.0}% loss",
                 config.probe_name(probe),
+                config::ProbeView::window_label(v.window_secs),
                 st.loss * 100.0,
-                config::ProbeView::window_label(v.window_secs)
             )
         }
     }
@@ -515,6 +520,27 @@ mod tests {
         forced.appearance.taskbar = config::Mode::Dark;
         assert_eq!(draw(&dark_panel).pixels(), draw(&light).pixels());
         assert_ne!(draw(&dark_panel).pixels(), draw(&forced).pixels());
+    }
+
+    #[test]
+    fn latency_detail_dates_the_latency_not_the_loss() {
+        let config = Config::default();
+        let mut h = History::open(None, config.history_limits());
+        let probe = latency_probe(&config).unwrap();
+        let text = |h: &History, now| detail(Section::Latency, h, &config, now);
+        assert_eq!(text(&h, 100), "Cloudflare IPv4 no recent result");
+        // 10 lost, 20 answered: the loss is outside the latency's 10 s and still counts.
+        for at in 100..130 {
+            h.record_probe(&model::ProbeResult {
+                at,
+                probe: probe.clone(),
+                rtt_ms: (at >= 110).then_some(20.0),
+            });
+        }
+        assert_eq!(
+            text(&h, 129),
+            "Cloudflare IPv4 p95 20 ms over 10 s  33% loss"
+        );
     }
 
     #[test]
