@@ -28,7 +28,7 @@ The crates aren't on crates.io. Pin a [release](https://github.com/reconbot/blin
 
 ```toml
 [dependencies]
-engine = { git = "https://github.com/reconbot/blinkengraphs-rs", tag = "v1.1.0" } # x-release-please-version
+engine = { git = "https://github.com/reconbot/blinkengraphs-rs", tag = "v2.0.0" } # x-release-please-version
 ```
 
 An app names its version and default overrides in `.cargo/config.toml` ([ADR 0002](docs/adr/0002-an-app-names-its-version-and-defaults-at-build-time.md)).

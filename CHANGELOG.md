@@ -1,5 +1,16 @@
 # Changelog
 
+## [2.0.0](https://github.com/reconbot/blinkengraphs-rs/compare/v1.1.0...v2.0.0) (2026-12-26)
+
+
+### ⚠ BREAKING CHANGES
+
+* verdict::path::stops, verdict::path::isp_hop and
+
+### Features
+
+* the Path picks its own inputs from the Diagnostics members ([#5](https://github.com/reconbot/blinkengraphs-rs/issues/5)) ([03e78a1](https://github.com/reconbot/blinkengraphs-rs/commit/03e78a1e7514fef3ceab6323e864c216f3382237))
+
 ## [1.1.0](https://github.com/reconbot/blinkengraphs-rs/compare/v1.0.0...v1.1.0) (2026-12-25)
 
 
