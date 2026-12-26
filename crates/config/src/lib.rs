@@ -110,7 +110,7 @@ pub struct ProbeView {
 
 impl ProbeView {
     /// Windows that fit in the RAM history, so every aggregate is exact.
-    pub const WINDOWS: [u64; 4] = [30, 60, 300, 900];
+    pub const WINDOWS: [u64; 5] = [10, 30, 60, 300, 900];
 
     pub fn window_label(secs: u64) -> String {
         if secs.is_multiple_of(60) {
@@ -125,7 +125,7 @@ impl Default for ProbeView {
     fn default() -> Self {
         let d = defaults::get();
         Self {
-            window_secs: d.history.recent_window_s,
+            window_secs: d.history.latency_window_s,
             aggregate: d.readout_aggregate,
         }
     }
@@ -543,7 +543,9 @@ impl Config {
             raw_s: d.history.raw_minutes as u64 * 60,
             archives: [a(0), a(1), (a(2).0, self.history.archive_days as u64)],
             hop_window: d.hop_trace.hop_window,
+            hop_latency_window: d.hop_trace.latency_window,
             recent_window_s: d.history.recent_window_s,
+            latency_window_s: d.history.latency_window_s,
             grace_s: history::archive::grace_s(d.max_timeout_ms),
             settle_s: d.history.settle_s,
             wake_delay_s: d.history.wake_delay_s,

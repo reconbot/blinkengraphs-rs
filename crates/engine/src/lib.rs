@@ -376,7 +376,7 @@ pub fn path(
                 ttl: h.ttl,
                 addr: h.addr,
                 loss: h.loss,
-                avg_ms: h.avg_ms,
+                p95_ms: h.p95_ms,
             };
             (m.role, hops.into_iter().map(row).collect())
         })

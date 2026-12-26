@@ -176,7 +176,7 @@ fn normalize(m: Metric, raw: &[Option<f32>]) -> Vec<f32> {
     }
 }
 
-/// The Latency Meter's Probe summarized as the user chose (default: median over 30 s).
+/// The Latency Meter's Probe summarized as the user chose (default: p95 over 10 s).
 fn summary(h: &History, config: &Config, probe: &Probe, now: u64) -> history::Summary {
     let v = config.probe_view(probe);
     h.aggregate(probe, now, v.window_secs, v.aggregate)
@@ -193,6 +193,8 @@ fn value_text(section: Section, h: &History, config: &Config, shown: &Shown, now
         let loss = format!("{:.0}%", st.loss * 100.0);
         return match (has(shown, Series::Latency), st.value) {
             (false, _) => format!("{loss} loss"),
+            // Nothing lost either: nothing was sent lately, as after a Pause.
+            (true, None) if st.loss == 0.0 => "–".into(),
             (true, None) => "no reply".into(),
             (true, Some(r)) if st.loss > 0.0 && has(shown, Series::Loss) => {
                 format!("{r:.0}ms {loss}")

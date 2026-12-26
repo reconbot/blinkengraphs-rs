@@ -266,10 +266,18 @@ fn probe_stats() {
         );
         let window_s =
             history::window_s(limits().recent_window_s, v["interval_s"].as_f64().unwrap());
+        assert_eq!(
+            v["latency_window_s"].as_u64().unwrap(),
+            limits().latency_window_s,
+            "probe-stats/{name} latency window"
+        );
+        let latency_window_s =
+            history::window_s(limits().latency_window_s, v["interval_s"].as_f64().unwrap());
         let got = history::probe_stats(
             &results,
             v["now"].as_u64().unwrap(),
             window_s,
+            latency_window_s,
             v["raw_s"].as_u64().unwrap(),
         );
         let want = &v["expected"];
@@ -318,7 +326,7 @@ fn hop_trace() {
                 json!({
                     "ttl": x.ttl, "addr": x.addr, "sent": x.sent, "loss": r2(x.loss as f64),
                     "last_ms": r2o(x.last_ms), "best_ms": r2o(x.best_ms),
-                    "avg_ms": r2o(x.avg_ms), "worst_ms": r2o(x.worst_ms),
+                    "avg_ms": r2o(x.avg_ms), "p95_ms": r2o(x.p95_ms), "worst_ms": r2o(x.worst_ms),
                 })
             })
             .collect();
@@ -1292,7 +1300,7 @@ fn path_hops(v: &Value) -> Vec<verdict::path::Hop> {
             ttl: h["ttl"].as_u64().unwrap() as u8,
             addr: h["addr"].as_str().map(|a| a.parse().unwrap()),
             loss: h["loss"].as_f64().unwrap() as f32,
-            avg_ms: opt(&h["avg_ms"]),
+            p95_ms: opt(&h["p95_ms"]),
         })
         .collect()
 }
