@@ -353,6 +353,37 @@ fn evidence(h: &History, c: &Config, links: &[model::Link], from: f64, now: u64)
     })
 }
 
+/// The Path for what History holds at `now`, through the members the Verdict reads; `None` while
+/// Diagnostics is off or no Internet member has stats (spec `rules/path.md`).
+pub fn path(
+    h: &History,
+    c: &Config,
+    links: &[model::Link],
+    now: u64,
+) -> Option<verdict::path::Path> {
+    let d = &c.diagnostics;
+    if !d.enabled {
+        return None;
+    }
+    let (members, _) = verdict_members(h, c, links, now);
+    let tables: Vec<_> = d
+        .members
+        .iter()
+        .filter(|m| m.row.enabled() && matches!(m.row.url.scheme, Scheme::Trace { .. }))
+        .map(|m| {
+            let hops = h.hops(&m.row.url.with_via(d.via()));
+            let row = |h: history::Hop| verdict::path::Hop {
+                ttl: h.ttl,
+                addr: h.addr,
+                loss: h.loss,
+                avg_ms: h.avg_ms,
+            };
+            (m.role, hops.into_iter().map(row).collect())
+        })
+        .collect();
+    verdict::path::of(&members, &tables)
+}
+
 /// The Link that carries a tunnel: the first active one that is not a tunnel itself.
 fn carrier(links: &[model::Link]) -> Option<&model::LinkId> {
     links

@@ -2,7 +2,7 @@ use history::Row;
 use history::archive::Archive;
 use history::pause::{Pause, Resume};
 use history::range::{GraphPoint, Range, Source, Sources, State};
-use model::{Probe, ProbeStat};
+use model::{Probe, ProbeStat, Role};
 use serde_json::{Value, json};
 use std::{fs, path::PathBuf};
 
@@ -1237,13 +1237,14 @@ fn records() {
     }
 }
 
-#[test]
-fn path() {
+/// The Path of these Probes, with each stop checked against `want`.
+fn check_path(
+    label: &str,
+    members: &[verdict::Member],
+    tables: &[(Role, Vec<verdict::path::Hop>)],
+    want: &[Value],
+) -> verdict::path::Path {
     use verdict::path;
-    let stat = |v: &Value| path::Stat {
-        rtt_ms: v["rtt_ms"].as_f64().map(|r| r as f32),
-        loss: v["loss"].as_f64().unwrap() as f32,
-    };
     let kind = |k: path::Kind| match k {
         path::Kind::Device => "device",
         path::Kind::Gateway => "gateway",
@@ -1255,43 +1256,103 @@ fn path() {
         verdict::Severity::Warn => "warn",
         verdict::Severity::Crit => "crit",
     };
+    let got = path::of(members, tables).unwrap_or_else(|| panic!("{label} has a Path"));
+    assert_eq!(got.stops.len(), want.len(), "{label} stops");
+    for (g, w) in got.stops.iter().zip(want) {
+        let label = format!("{label} {}", w["stop"]);
+        assert_eq!(kind(g.kind), w["stop"], "{label}");
+        assert_eq!(severity(g.severity), w["severity"], "{label} severity");
+        assert_eq!(
+            g.hop.map(|h| h.ttl as u64),
+            w["ttl"].as_u64(),
+            "{label} ttl"
+        );
+        let close = |a: Option<f32>, b: Option<f64>| match (a, b) {
+            (None, None) => true,
+            (Some(a), Some(b)) => (a as f64 - b).abs() <= 0.01,
+            _ => false,
+        };
+        assert!(
+            close(g.stat.and_then(|s| s.rtt_ms), w["rtt_ms"].as_f64()),
+            "{label} rtt"
+        );
+        assert!(
+            close(g.stat.map(|s| s.loss), w["loss"].as_f64()),
+            "{label} loss"
+        );
+    }
+    got
+}
+
+fn path_hops(v: &Value) -> Vec<verdict::path::Hop> {
+    v.as_array()
+        .into_iter()
+        .flatten()
+        .map(|h| verdict::path::Hop {
+            ttl: h["ttl"].as_u64().unwrap() as u8,
+            addr: h["addr"].as_str().map(|a| a.parse().unwrap()),
+            loss: h["loss"].as_f64().unwrap() as f32,
+            avg_ms: opt(&h["avg_ms"]),
+        })
+        .collect()
+}
+
+#[test]
+fn path() {
     for (name, v) in vectors("path") {
-        let hops: Option<Vec<path::Hop>> = v["hops"].as_array().map(|hs| {
-            hs.iter()
-                .map(|h| path::Hop {
-                    ttl: h["ttl"].as_u64().unwrap() as u8,
-                    addr: h["addr"].as_str().map(|a| a.parse().unwrap()),
-                    loss: h["loss"].as_f64().unwrap() as f32,
-                    avg_ms: h["avg_ms"].as_f64().map(|r| r as f32),
-                })
-                .collect()
-        });
-        let gateway = (!v["gateway"].is_null()).then(|| stat(&v["gateway"]));
-        let got = path::stops(gateway, stat(&v["target"]), hops.as_deref());
+        let member = |role, url: &str, v: &Value| {
+            (!v.is_null()).then(|| verdict::Member {
+                role,
+                probe: url.parse().unwrap(),
+                stat: stat(v),
+            })
+        };
+        let members: Vec<_> = [
+            member(Role::Gateway, "icmp://gateway", &v["gateway"]),
+            member(Role::IcmpIp4, "icmp://1.1.1.1", &v["target"]),
+        ]
+        .into_iter()
+        .flatten()
+        .collect();
+        let tables = [(Role::TraceIp4, path_hops(&v["hops"]))];
         let want = v["expected"].as_array().unwrap();
-        assert_eq!(got.len(), want.len(), "path/{name} stops");
-        for (g, w) in got.iter().zip(want) {
-            let label = format!("path/{name} {}", w["stop"]);
-            assert_eq!(kind(g.kind), w["stop"], "{label}");
-            assert_eq!(severity(g.severity), w["severity"], "{label} severity");
-            assert_eq!(
-                g.hop.map(|h| h.ttl as u64),
-                w["ttl"].as_u64(),
-                "{label} ttl"
-            );
-            let close = |a: Option<f32>, b: Option<f64>| match (a, b) {
-                (None, None) => true,
-                (Some(a), Some(b)) => (a as f64 - b).abs() <= 0.01,
-                _ => false,
-            };
-            assert!(
-                close(g.stat.and_then(|s| s.rtt_ms), w["rtt_ms"].as_f64()),
-                "{label} rtt"
-            );
-            assert!(
-                close(g.stat.map(|s| s.loss), w["loss"].as_f64()),
-                "{label} loss"
-            );
+        check_path(&format!("path/{name}"), &members, &tables, want);
+    }
+}
+
+#[test]
+fn path_inputs() {
+    for (name, v) in vectors("path-inputs") {
+        let role =
+            |p: &Value| -> Option<Role> { serde_json::from_value(p["role"].clone()).unwrap() };
+        let probes = v["probes"].as_array().unwrap();
+        // A user's own Probe has no role, so it can't be a `Member`: `engine::path` leaves it out.
+        let members: Vec<_> = probes
+            .iter()
+            .filter(|p| !p["stat"].is_null())
+            .filter_map(|p| {
+                Some(verdict::Member {
+                    role: role(p)?,
+                    probe: p["url"].as_str().unwrap().parse().unwrap(),
+                    stat: stat(&p["stat"]),
+                })
+            })
+            .collect();
+        let tables: Vec<_> = probes
+            .iter()
+            .filter_map(|p| {
+                let table = &v["hops"][p["url"].as_str().unwrap()];
+                Some((role(p)?, path_hops(table)))
+            })
+            .collect();
+        let label = format!("path-inputs/{name}");
+        match v["expected"].as_object() {
+            None => assert_eq!(verdict::path::of(&members, &tables), None, "{label}"),
+            Some(want) => {
+                let stops = want["stops"].as_array().unwrap();
+                let got = check_path(&label, &members, &tables, stops);
+                assert_eq!(got.target.to_string(), want["target"], "{label} target");
+            }
         }
     }
 }
