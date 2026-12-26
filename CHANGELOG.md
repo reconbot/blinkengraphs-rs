@@ -1,5 +1,16 @@
 # Changelog
 
+## [4.0.0](https://github.com/reconbot/blinkengraphs-rs/compare/v3.0.1...v4.0.0) (2026-12-26)
+
+
+### ⚠ BREAKING CHANGES
+
+* a Probe has one reading, so nothing measured is never 0% loss ([#11](https://github.com/reconbot/blinkengraphs-rs/issues/11))
+
+### Features
+
+* a Probe has one reading, so nothing measured is never 0% loss ([#11](https://github.com/reconbot/blinkengraphs-rs/issues/11)) ([ccf6ff9](https://github.com/reconbot/blinkengraphs-rs/commit/ccf6ff961ace81eb92ca8fc30243b428220329c6))
+
 ## [3.0.1](https://github.com/reconbot/blinkengraphs-rs/compare/v3.0.0...v3.0.1) (2026-12-26)
 
 
