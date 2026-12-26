@@ -1,5 +1,12 @@
 # Changelog
 
+## [4.0.1](https://github.com/reconbot/blinkengraphs-rs/compare/v4.0.0...v4.0.1) (2026-12-26)
+
+
+### Bug Fixes
+
+* loss on the local network is not blamed on the ISP ([#14](https://github.com/reconbot/blinkengraphs-rs/issues/14)) ([ad0b588](https://github.com/reconbot/blinkengraphs-rs/commit/ad0b588614f11f2618f3a0ee9c8b010e306b98f8))
+
 ## [4.0.0](https://github.com/reconbot/blinkengraphs-rs/compare/v3.0.1...v4.0.0) (2026-12-26)
 
 
