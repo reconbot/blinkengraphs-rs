@@ -610,6 +610,11 @@ impl History {
         self.limits.recent_window_s
     }
 
+    /// The shorter window latency reads, `Limits::latency_window_s`.
+    pub fn latency_window_s(&self) -> u64 {
+        self.limits.latency_window_s
+    }
+
     /// The Hop rows for `trace` on its own Link.
     pub fn hops(&self, trace: &Probe) -> Vec<Hop> {
         let Some(track) = self
