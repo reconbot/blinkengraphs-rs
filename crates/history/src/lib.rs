@@ -72,6 +72,7 @@ pub struct Hop {
     pub last_ms: Option<f32>,
     pub best_ms: Option<f32>,
     pub avg_ms: Option<f32>,
+    pub p95_ms: Option<f32>,
     pub worst_ms: Option<f32>,
     /// The latency graph: one entry per sweep, oldest first, `None` where this Hop timed out or
     /// wasn't sent to, so every Hop's entries line up (spec `rules/hop-trace.md`, Latency graph).
@@ -95,8 +96,12 @@ pub struct Limits {
     pub archives: [(u64, u64); 3],
     /// Replies kept per Hop.
     pub hop_window: usize,
-    /// The window "now" means for loss, RTT and the Verdict.
+    /// How many of them a Hop's p95 reads.
+    pub hop_latency_window: usize,
+    /// The window "now" means for loss and jitter.
     pub recent_window_s: u64,
+    /// The shorter window `rtt_ms` reads.
+    pub latency_window_s: u64,
     /// How long after its `at` a result can still arrive (`archive::grace_s`).
     pub grace_s: u64,
     /// How long after measuring resumes a Pause still lasts, while the network comes back
@@ -338,13 +343,20 @@ impl History {
 
     /// `probe`'s stats window: `max(recent_window_s, 3 × interval)`.
     pub fn window_of(&self, probe: &Probe) -> u64 {
-        let interval = self
-            .intervals
+        window_s(self.limits.recent_window_s, self.interval_of(probe))
+    }
+
+    /// `probe`'s latency window: `max(latency_window_s, 3 × interval)`.
+    pub fn latency_window_of(&self, probe: &Probe) -> u64 {
+        window_s(self.limits.latency_window_s, self.interval_of(probe))
+    }
+
+    fn interval_of(&self, probe: &Probe) -> f64 {
+        self.intervals
             .get(probe)
             .or_else(|| self.intervals.get(&probe.with_via(None)))
             .copied()
-            .unwrap_or(1.0);
-        window_s(self.limits.recent_window_s, interval)
+            .unwrap_or(1.0)
     }
 
     /// The OS refused to send `probe` on `link` at `at`: neither a reply nor a loss.
@@ -527,7 +539,13 @@ impl History {
             .get(&Key::Probe(link.cloned(), probe.clone()))
             .map(|q| q.iter().copied().collect())
             .unwrap_or_default();
-        probe_stats(&results, now, self.window_of(probe), self.limits.raw_s)
+        probe_stats(
+            &results,
+            now,
+            self.window_of(probe),
+            self.latency_window_of(probe),
+            self.limits.raw_s,
+        )
     }
 
     /// When `probe`'s newest result on `link` started, by its whole second.
@@ -536,7 +554,10 @@ impl History {
         self.raw.get(&key)?.iter().map(|r| r.0).max()
     }
 
-    /// One value for `probe` over the `window_secs` back from `now`, with the share of Probes lost.
+    /// One value for `probe` over the `window_secs` back from `now`, or its latency window if that
+    /// is longer, with the share of Probes lost over its stats window or `window_secs`, whichever
+    /// is longer, so the default readout matches the Verdict (spec `rules/probe-stats.md`, "Shown
+    /// latency").
     pub fn aggregate(&self, probe: &Probe, now: u64, window_secs: u64, agg: Aggregate) -> Summary {
         self.aggregate_on(self.link_of(probe), probe, now, window_secs, agg)
     }
@@ -553,12 +574,15 @@ impl History {
         let Some(q) = self.raw.get(&Key::Probe(link.cloned(), probe.clone())) else {
             return Summary::default();
         };
-        let window: Vec<Option<f32>> = q
-            .iter()
-            .filter(|(t, _)| *t + window_secs > now)
-            .map(|(_, v)| *v)
+        let within = |secs: u64| {
+            q.iter()
+                .filter(move |(t, _)| *t + secs > now)
+                .map(|(_, v)| *v)
+        };
+        let window: Vec<Option<f32>> = within(window_secs.max(self.window_of(probe))).collect();
+        let replies: Vec<f32> = within(window_secs.max(self.latency_window_of(probe)))
+            .flatten()
             .collect();
-        let replies: Vec<f32> = window.iter().flatten().copied().collect();
         Summary {
             value: match agg {
                 Aggregate::P50 => percentile(replies, 50),
@@ -603,6 +627,8 @@ impl History {
             .map(|(i, t)| {
                 let replies: Vec<f32> = t.rtts.iter().filter_map(|r| r.1).collect();
                 let sent = t.rtts.len() as u32;
+                let newest = t.rtts.iter().rev().take(self.limits.hop_latency_window);
+                let recent: Vec<f32> = newest.filter_map(|r| r.1).collect();
                 Hop {
                     ttl: i as u8 + 1,
                     addr: t.addr,
@@ -617,6 +643,7 @@ impl History {
                     avg_ms: (!replies.is_empty())
                         .then(|| replies.iter().sum::<f32>() / replies.len() as f32),
                     worst_ms: replies.iter().copied().reduce(f32::max),
+                    p95_ms: percentile(recent, 95),
                     rtts: {
                         let mut rtts = vec![None; sweeps.len()];
                         for (at, rtt) in &t.rtts {
@@ -1033,13 +1060,14 @@ pub fn window_s(recent_window_s: u64, interval_s: f64) -> u64 {
 }
 
 /// A Probe's stats from its `(at, rtt_ms)` results in arrival order, `None` a failure (spec
-/// `rules/probe-stats.md`). The window is `at > now − window_s` and the
-/// baseline spans Raw, `at > now − raw_s`, both back from `now` so results from before a Pause
+/// `rules/probe-stats.md`). The window is `at > now − window_s`, `rtt_ms` reads the shorter
+/// `at > now − latency_window_s`, and the baseline spans Raw, `at > now − raw_s`, both back from `now` so results from before a Pause
 /// age out. An empty window has no stats.
 pub fn probe_stats(
     results: &[(u64, Option<f32>)],
     now: u64,
     window_s: u64,
+    latency_window_s: u64,
     raw_s: u64,
 ) -> Option<ProbeStat> {
     let window: Vec<Option<f32>> = results
@@ -1052,6 +1080,11 @@ pub fn probe_stats(
         return None;
     }
     let replies: Vec<f32> = window.iter().flatten().copied().collect();
+    let latest: Vec<f32> = results
+        .iter()
+        .filter(|(t, _)| t + latency_window_s > now)
+        .filter_map(|(_, v)| *v)
+        .collect();
     let raw: Vec<f32> = results
         .iter()
         .filter(|(t, _)| t + raw_s > now)
@@ -1062,7 +1095,7 @@ pub fn probe_stats(
     });
     Some(ProbeStat {
         loss: 1.0 - replies.len() as f32 / total as f32,
-        rtt_ms: percentile(replies, 50),
+        rtt_ms: percentile(latest, 95),
         // Lowest decile: what the path does when nothing is queued, so a long congestion
         // episode can't become "normal".
         baseline_ms: percentile(raw, 10),
@@ -1313,7 +1346,9 @@ mod tests {
             raw_s: 7200,
             archives: [(300, 288), (3600, 168), (86_400, 365)],
             hop_window: 60,
+            hop_latency_window: 10,
             recent_window_s: 30,
+            latency_window_s: 10,
             grace_s: 2,
             settle_s: 2.0,
             wake_delay_s: 10.0,
@@ -1380,6 +1415,23 @@ mod tests {
         assert_eq!(a(Aggregate::Avg, 10), Some(95.0));
         let loss = h.aggregate(&probe(), 1299, 300, Aggregate::P50).loss;
         assert!((loss - 0.1).abs() < 1e-6);
+    }
+
+    #[test]
+    fn a_readout_covers_the_latency_window_and_its_loss_the_stats_window() {
+        let mut h = History::open(None, limits());
+        feed(&mut h, 0, 20, |t| (t % 2 == 0).then_some(90.0));
+        feed(&mut h, 20, 30, |_| Some(10.0));
+        let shown = h.aggregate(&probe(), 29, 10, Aggregate::P95);
+        let judged = h.now(&probe(), 29).unwrap();
+        assert_eq!((shown.value, judged.rtt_ms), (Some(10.0), Some(10.0)));
+        assert_eq!(shown.loss, judged.loss);
+        assert!((shown.loss - 1.0 / 3.0).abs() < 1e-6, "{shown:?}");
+        // A longer window the user picked covers both.
+        assert_eq!(
+            h.aggregate(&probe(), 29, 60, Aggregate::P95).value,
+            Some(90.0)
+        );
     }
 
     #[test]

@@ -76,6 +76,7 @@ pub struct HopTraceDefaults {
     pub max_ttl: u8,
     pub full_sweep_every_s: u64,
     pub hop_window: usize,
+    pub latency_window: usize,
     /// Show Hop names from reverse DNS (spec `rules/hop-trace.md`, "Names").
     pub reverse_dns: bool,
 }
@@ -84,6 +85,7 @@ pub struct HopTraceDefaults {
 pub struct HistoryDefaults {
     pub raw_minutes: u32,
     pub recent_window_s: u64,
+    pub latency_window_s: u64,
     /// A1, A2, A3 in order (spec `rules/history.md`, Archives).
     pub archives: Vec<ArchiveDefaults>,
     /// How long a Pause outlasts the resume. The spec leaves it to each platform (win ADR 0019).

@@ -18,7 +18,7 @@ pub struct Hop {
     pub ttl: u8,
     pub addr: Option<IpAddr>,
     pub loss: f32,
-    pub avg_ms: Option<f32>,
+    pub p95_ms: Option<f32>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -93,7 +93,7 @@ fn stops(gateway: Option<Stat>, target: Stat, hops: Option<&[Hop]>) -> Vec<Stop>
         out.push(stop(
             Kind::Isp,
             Stat {
-                rtt_ms: h.avg_ms,
+                rtt_ms: h.p95_ms,
                 loss,
             },
             Some(h),
