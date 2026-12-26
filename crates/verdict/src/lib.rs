@@ -135,6 +135,7 @@ impl Rule {
 }
 
 const LOSS_WARN: f32 = 0.05;
+const LOSS_CRIT: f32 = 0.2;
 const LOSS_DOWN: f32 = 0.5;
 const INFLATED: f32 = 3.0;
 
@@ -327,6 +328,15 @@ fn network(input: &Input, w: &mut Walk) -> Vec<Finding> {
     let best = |ps: &[M]| ps.iter().map(|m| m.stat.loss).fold(1.0f32, f32::min);
     let gw_loss = worst(&gateway);
     let mut net_best = best(&internet);
+    let unstable = gw_loss >= LOSS_WARN;
+    // spec `rules/verdict.md`, Loss past the Gateway.
+    let past = |loss: f32| {
+        if unstable && gw_loss < 1.0 {
+            (1.0 - (1.0 - loss) / (1.0 - gw_loss)).max(0.0)
+        } else {
+            loss
+        }
+    };
     let gw_name = gateway
         .first()
         .map_or("gateway".to_string(), |m| m.probe.named());
@@ -357,17 +367,28 @@ fn network(input: &Input, w: &mut Walk) -> Vec<Finding> {
     }
     if !gateway.is_empty() {
         w.checked(
-            gw_loss >= LOSS_WARN,
+            unstable,
             "Local network steady",
             format!("{gw_name} {} lost; 5% or more is unstable", pct(gw_loss)),
         );
     }
-    if gw_loss >= LOSS_WARN {
-        out.push(warn(
-            Rule::LanUnstable,
-            FaultDomain::Lan,
-            format!("Local network unstable: gateway losing {}", pct(gw_loss)),
-        ));
+    if unstable {
+        // The local network loses most of what the Internet members do.
+        let explains_crit = (LOSS_CRIT..1.0).contains(&gw_loss)
+            && !internet.is_empty()
+            && net_best >= LOSS_WARN
+            && worst(&internet) >= LOSS_CRIT
+            && past(net_best) <= gw_loss;
+        out.push(Finding {
+            rule: Some(Rule::LanUnstable),
+            domain: FaultDomain::Lan,
+            severity: if explains_crit {
+                Severity::Crit
+            } else {
+                Severity::Warn
+            },
+            headline: format!("Local network unstable: gateway losing {}", pct(gw_loss)),
+        });
     }
     // Plain HTTP, which a portal can intercept; nothing else implies one (spec
     // `rules/verdict.md`, Captive portal signal).
@@ -483,10 +504,34 @@ fn network(input: &Input, w: &mut Walk) -> Vec<Finding> {
             .copied()
             .reduce(|a, b| if b.stat.loss < a.stat.loss { b } else { a })
             .expect("not empty");
+        // With the loss past the Gateway, while that differs.
+        let lost_past = |m: M| {
+            if unstable && gw_loss < 1.0 {
+                format!("{}, {} past the Gateway", lost(m), pct(past(m.stat.loss)))
+            } else {
+                lost(m)
+            }
+        };
+        let judge_upload =
+            |w: &mut Walk, out: &mut Vec<Finding>| match self_saturation(input, &internet) {
+                Some(s) => {
+                    w.fired(RULES[4], s.headline.clone());
+                    out.push(s);
+                }
+                None if input.local.net_up.is_none() => w.skipped(RULES[4], "upload not measured"),
+                None => w.passed(
+                    RULES[4],
+                    "no RTT above 3× its baseline while upload is near its peak",
+                ),
+            };
+        let unreachable = past(net_best) >= LOSS_DOWN;
         w.checked(
-            net_best >= LOSS_DOWN,
+            unreachable,
             RULES[0],
-            format!("best Internet {}; 50% or more is unreachable", lost(best_m)),
+            format!(
+                "best Internet {}; 50% or more is unreachable",
+                lost_past(best_m)
+            ),
         );
         let icmp = |m: &&M| matches!(m.role, Role::IcmpIp4 | Role::IcmpIp6);
         let icmp_lost = internet
@@ -499,7 +544,7 @@ fn network(input: &Input, w: &mut Walk) -> Vec<Finding> {
         let any_icmp = internet.iter().any(|m| icmp(&m));
         let any_https = internet.iter().any(|m| !icmp(&m));
         // Without a measured Gateway (none found, or the OS denied local network access) the LAN can't be cleared.
-        let gw = if gateway.is_empty() {
+        let gw = if gateway.is_empty() || unstable {
             ""
         } else {
             "Gateway OK, "
@@ -509,7 +554,7 @@ fn network(input: &Input, w: &mut Walk) -> Vec<Finding> {
             names(internet.iter().copied().filter(|m| icmp(&m)), &lost),
             names(internet.iter().copied().filter(|m| !icmp(&m)), &lost)
         );
-        if net_best >= LOSS_DOWN {
+        if unreachable {
             fired_at(w, 0);
         } else if any_icmp && icmp_lost && tcp_ok {
             w.fired(RULES[1], icmp_detail);
@@ -519,15 +564,17 @@ fn network(input: &Input, w: &mut Walk) -> Vec<Finding> {
         } else {
             w.skipped(RULES[1], "only one of ICMP and HTTPS measured");
         }
-        if net_best >= LOSS_DOWN && vpn {
+        if unreachable && vpn {
             out.push(crit(
                 Rule::InternetUnreachable,
                 FaultDomain::Vpn,
                 "Internet unreachable through VPN: VPN or its exit problem".into(),
             ));
-        } else if net_best >= LOSS_DOWN {
+        } else if unreachable {
             let headline = if gateway.is_empty() {
                 "Internet unreachable, gateway not measured: ISP or WAN problem".into()
+            } else if unstable {
+                "Internet unreachable past the gateway: ISP or WAN problem".into()
             } else {
                 "Gateway OK, internet unreachable: ISP or WAN problem".into()
             };
@@ -558,18 +605,21 @@ fn network(input: &Input, w: &mut Walk) -> Vec<Finding> {
                 }
             })
         {
-            let all_bad = internet.iter().all(|m| m.stat.loss >= LOSS_WARN);
+            let all_bad = internet.iter().all(|m| past(m.stat.loss) >= LOSS_WARN);
             let worst_says = format!("worst {}", lost(bad));
             w.checked(
                 all_bad,
                 RULES[2],
-                format!("{worst_says}; every Internet member at 5% or more blames the ISP"),
+                format!(
+                    "worst {}; every Internet member at 5% or more blames the ISP",
+                    lost_past(bad)
+                ),
             );
             if all_bad {
                 fired_at(w, 2);
             }
             if all_bad {
-                let sev = if bad.stat.loss >= 0.2 {
+                let sev = if past(bad.stat.loss) >= LOSS_CRIT {
                     Severity::Crit
                 } else {
                     Severity::Warn
@@ -593,6 +643,12 @@ fn network(input: &Input, w: &mut Walk) -> Vec<Finding> {
                     severity: sev,
                     headline,
                 });
+            } else if past(bad.stat.loss) < LOSS_WARN {
+                w.passed(
+                    RULES[3],
+                    format!("{worst_says}, no more than the Gateway loses"),
+                );
+                judge_upload(w, &mut out);
             } else if let Some(good) = internet
                 .iter()
                 // Another host: a host whose HTTPS is fine while its ICMP is lost has no
@@ -624,17 +680,7 @@ fn network(input: &Input, w: &mut Walk) -> Vec<Finding> {
         } else {
             w.passed(RULES[2], "every Internet member under 5% lost");
             w.passed(RULES[3], "every Internet member under 5% lost");
-            match self_saturation(input, &internet) {
-                Some(s) => {
-                    w.fired(RULES[4], s.headline.clone());
-                    out.push(s);
-                }
-                None if input.local.net_up.is_none() => w.skipped(RULES[4], "upload not measured"),
-                None => w.passed(
-                    RULES[4],
-                    "no RTT above 3× its baseline while upload is near its peak",
-                ),
-            }
+            judge_upload(w, &mut out);
         }
     }
 
