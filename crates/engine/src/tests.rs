@@ -746,7 +746,10 @@ fn a_probe_the_os_refused_is_denied_on_its_link_not_lost() {
         ..round_on(&wifi, WALL + 0.1, WALL + 0.2)
     });
     let h = &m.shared.lock().unwrap().history;
-    assert!(h.denied_on(Some(&wifi.id), &primary, AT));
+    assert_eq!(
+        h.reading_on(Some(&wifi.id), &primary, AT, 10, model::Aggregate::P95),
+        history::Reading::NotSent
+    );
     assert!(
         h.recent(&history::Key::Probe(Some(wifi.id.clone()), primary), 10)
             .is_empty(),
