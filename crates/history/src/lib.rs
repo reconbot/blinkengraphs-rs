@@ -79,11 +79,52 @@ pub struct Hop {
     pub rtts: Vec<Option<f32>>,
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub struct Summary {
-    /// Absent when nothing replied.
-    pub value: Option<f32>,
-    pub loss: f32,
+/// What a Probe says now. The three that measured nothing are apart from a loss, so none of them
+/// can read as "0% loss" (spec `rules/probe.md`, "Results").
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Reading {
+    /// The adapter its `via` names isn't up.
+    NotConnected,
+    /// The OS refused it, as a VPN's firewall refuses other adapters.
+    NotSent,
+    /// Nothing recorded lately: not measured yet, Paused, or a name that didn't resolve.
+    Empty,
+    Measured {
+        /// Absent when nothing replied.
+        value: Option<f32>,
+        loss: f32,
+    },
+}
+
+impl Reading {
+    pub fn loss(&self) -> Option<f32> {
+        match self {
+            Reading::Measured { loss, .. } => Some(*loss),
+            _ => None,
+        }
+    }
+
+    /// The latency, or in its place what there is instead, short enough for a Strip cell.
+    pub fn latency_text(&self) -> String {
+        match self {
+            Reading::NotConnected => "no link".into(),
+            Reading::NotSent => "not sent".into(),
+            Reading::Measured { value: Some(v), .. } => model::rtt_text(*v as f64),
+            Reading::Measured { loss, .. } if *loss > 0.0 => "no reply".into(),
+            // Replies older than the latency window, and none lost: not sent lately.
+            Reading::Measured { .. } | Reading::Empty => "–".into(),
+        }
+    }
+
+    /// Why `probe`, which reads this, sends nothing; `None` when it does.
+    pub fn unsent(&self, probe: &Probe) -> Option<String> {
+        match (self, &probe.via) {
+            (Reading::NotConnected, Some(alias)) => Some(format!("{alias} not connected")),
+            (Reading::NotConnected, None) => Some("not connected".into()),
+            (Reading::NotSent, _) => Some("not sent".into()),
+            _ => None,
+        }
+    }
 }
 
 /// How much History keeps and what "now" means. Callers fill it from the merged defaults
@@ -364,12 +405,12 @@ impl History {
         self.denied.insert((link.cloned(), probe.clone()), at);
     }
 
-    /// Whether the OS refused `probe` on `link` within the recent window, and it has not been
+    /// Whether the OS refused `probe` on `link` within its stats window, and it has not been
     /// sent since.
-    pub fn denied_on(&self, link: Option<&LinkId>, probe: &Probe, now: u64) -> bool {
+    fn denied_on(&self, link: Option<&LinkId>, probe: &Probe, now: u64) -> bool {
         self.denied
             .get(&(link.cloned(), probe.clone()))
-            .is_some_and(|&at| now.saturating_sub(at) <= self.limits.recent_window_s)
+            .is_some_and(|&at| now.saturating_sub(at) <= self.window_of(probe))
     }
 
     /// One Link adapter's throughput at `at`, kept apart from the Followed Adapter's Metrics.
@@ -409,7 +450,7 @@ impl History {
 
     /// Whether the adapter `probe` is set to isn't up, so it sends nothing (spec
     /// `rules/probe.md`, `via`).
-    pub fn adapter_missing(&self, probe: &Probe) -> bool {
+    fn adapter_missing(&self, probe: &Probe) -> bool {
         probe
             .via
             .as_ref()
@@ -554,25 +595,31 @@ impl History {
         self.raw.get(&key)?.iter().map(|r| r.0).max()
     }
 
-    /// One value for `probe` over the `window_secs` back from `now`, or its latency window if that
-    /// is longer, with the share of Probes lost over its stats window or `window_secs`, whichever
-    /// is longer, so the default readout matches the Verdict (spec `rules/probe-stats.md`, "Shown
-    /// latency").
-    pub fn aggregate(&self, probe: &Probe, now: u64, window_secs: u64, agg: Aggregate) -> Summary {
-        self.aggregate_on(self.link_of(probe), probe, now, window_secs, agg)
+    /// What `probe` says now on its own Link: one value over the `window_secs` back from `now`, or
+    /// its latency window if that is longer, with the share of Probes lost over its stats window or
+    /// `window_secs`, whichever is longer, so the default readout matches the Verdict (spec
+    /// `rules/probe-stats.md`, "Shown latency").
+    pub fn reading(&self, probe: &Probe, now: u64, window_secs: u64, agg: Aggregate) -> Reading {
+        self.reading_on(self.link_of(probe), probe, now, window_secs, agg)
     }
 
-    /// As `aggregate`, on any Link.
-    pub fn aggregate_on(
+    /// As `reading`, on any Link.
+    pub fn reading_on(
         &self,
         link: Option<&LinkId>,
         probe: &Probe,
         now: u64,
         window_secs: u64,
         agg: Aggregate,
-    ) -> Summary {
+    ) -> Reading {
+        if self.adapter_missing(probe) {
+            return Reading::NotConnected;
+        }
+        if self.denied_on(link, probe, now) {
+            return Reading::NotSent;
+        }
         let Some(q) = self.raw.get(&Key::Probe(link.cloned(), probe.clone())) else {
-            return Summary::default();
+            return Reading::Empty;
         };
         let within = |secs: u64| {
             q.iter()
@@ -580,10 +627,13 @@ impl History {
                 .map(|(_, v)| *v)
         };
         let window: Vec<Option<f32>> = within(window_secs.max(self.window_of(probe))).collect();
+        if window.is_empty() {
+            return Reading::Empty;
+        }
         let replies: Vec<f32> = within(window_secs.max(self.latency_window_of(probe)))
             .flatten()
             .collect();
-        Summary {
+        Reading::Measured {
             value: match agg {
                 Aggregate::P50 => percentile(replies, 50),
                 Aggregate::P95 => percentile(replies, 95),
@@ -592,11 +642,7 @@ impl History {
                     .then(|| replies.iter().sum::<f32>() / replies.len() as f32),
                 Aggregate::Max => replies.into_iter().reduce(f32::max),
             },
-            loss: if window.is_empty() {
-                0.0
-            } else {
-                1.0 - window.iter().flatten().count() as f32 / window.len() as f32
-            },
+            loss: 1.0 - window.iter().flatten().count() as f32 / window.len() as f32,
         }
     }
 
@@ -1405,20 +1451,56 @@ mod tests {
         (model::now() - 3600) / 3600 * 3600
     }
 
+    fn measured(r: Reading) -> (Option<f32>, f32) {
+        match r {
+            Reading::Measured { value, loss } => (value, loss),
+            other => panic!("{other:?}"),
+        }
+    }
+
+    #[test]
+    fn a_probe_that_measured_nothing_says_which_nothing() {
+        let mut h = History::open(None, limits());
+        let read = |h: &History, p: &Probe, now| h.reading(p, now, 10, Aggregate::P95);
+        assert_eq!(read(&h, &probe(), 5), Reading::Empty);
+        feed(&mut h, 0, 10, |_| None);
+        let lost = read(&h, &probe(), 9);
+        assert_eq!(measured(lost), (None, 1.0));
+        assert_eq!(lost.latency_text(), "no reply");
+        assert_eq!(read(&h, &probe(), 500), Reading::Empty, "nothing lately");
+        let via = probe().with_via(Some("Wi-Fi"));
+        let missing = read(&h, &via, 9);
+        assert_eq!(missing, Reading::NotConnected);
+        assert_eq!(missing.unsent(&via).as_deref(), Some("Wi-Fi not connected"));
+        assert_eq!(missing.loss(), None);
+        h.set_adapters([("Wi-Fi".to_string(), link(1))].into());
+        assert_eq!(read(&h, &via, 9), Reading::Empty);
+    }
+
+    #[test]
+    fn a_slow_probe_stays_denied_until_its_next_turn() {
+        let mut h = History::open(None, limits());
+        h.set_intervals([(probe(), 60.0)].into());
+        h.record_denied(None, &probe(), 100);
+        let read = |now| h.reading(&probe(), now, 10, Aggregate::P95);
+        assert_eq!(read(159), Reading::NotSent);
+        assert_eq!(read(281), Reading::Empty);
+    }
+
     #[test]
     fn aggregate_over_window() {
         let mut h = History::open(None, limits());
         feed(&mut h, 1000, 1300, |t| {
             (t % 10 != 0).then_some((t % 100) as f32)
         });
-        let a = |agg, w| h.aggregate(&probe(), 1299, w, agg).value;
+        let a = |agg, w| measured(h.reading(&probe(), 1299, w, agg)).0;
         assert_eq!(a(Aggregate::Max, 300), Some(99.0));
         assert_eq!(a(Aggregate::Max, 20), Some(99.0));
         assert_eq!(a(Aggregate::Max, 5), Some(99.0));
         assert_eq!(a(Aggregate::P50, 300), Some(49.0));
         assert_eq!(a(Aggregate::P95, 300), Some(95.0));
         assert_eq!(a(Aggregate::Avg, 10), Some(95.0));
-        let loss = h.aggregate(&probe(), 1299, 300, Aggregate::P50).loss;
+        let loss = measured(h.reading(&probe(), 1299, 300, Aggregate::P50)).1;
         assert!((loss - 0.1).abs() < 1e-6);
     }
 
@@ -1427,14 +1509,14 @@ mod tests {
         let mut h = History::open(None, limits());
         feed(&mut h, 0, 20, |t| (t % 2 == 0).then_some(90.0));
         feed(&mut h, 20, 30, |_| Some(10.0));
-        let shown = h.aggregate(&probe(), 29, 10, Aggregate::P95);
+        let (value, loss) = measured(h.reading(&probe(), 29, 10, Aggregate::P95));
         let judged = h.now(&probe(), 29).unwrap();
-        assert_eq!((shown.value, judged.rtt_ms), (Some(10.0), Some(10.0)));
-        assert_eq!(shown.loss, judged.loss);
-        assert!((shown.loss - 1.0 / 3.0).abs() < 1e-6, "{shown:?}");
+        assert_eq!((value, judged.rtt_ms), (Some(10.0), Some(10.0)));
+        assert_eq!(loss, judged.loss);
+        assert!((loss - 1.0 / 3.0).abs() < 1e-6, "{loss}");
         // A longer window the user picked covers both.
         assert_eq!(
-            h.aggregate(&probe(), 29, 60, Aggregate::P95).value,
+            measured(h.reading(&probe(), 29, 60, Aggregate::P95)).0,
             Some(90.0)
         );
     }

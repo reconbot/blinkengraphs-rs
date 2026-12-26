@@ -1,6 +1,6 @@
 use config::{Config, MenuIcon};
-use history::{History, Key};
-use model::{Metric, Probe, Role, Section, Series, Unit};
+use history::{History, Key, Reading};
+use model::{LinkId, Metric, Probe, Role, Section, Series, Unit};
 use render::{Cell, FontRef, Image, Meter, Status, Taskbar, cube_root, meter};
 
 /// What a Section's Meter draws: its Probes' `meter` series (spec `rules/probe.md`, Options).
@@ -176,10 +176,22 @@ fn normalize(m: Metric, raw: &[Option<f32>]) -> Vec<f32> {
     }
 }
 
-/// The Latency Meter's Probe summarized as the user chose (default: p95 over 10 s).
-fn summary(h: &History, config: &Config, probe: &Probe, now: u64) -> history::Summary {
+/// What `probe` says now on its own Link, summarized as the user chose (default: p95 over 10 s).
+/// Every readout of a Probe asks this or `reading_on`.
+pub fn reading(h: &History, config: &Config, probe: &Probe, now: u64) -> Reading {
+    reading_on(h, config, h.link_of(probe), probe, now)
+}
+
+/// As `reading`, on any Link.
+pub fn reading_on(
+    h: &History,
+    config: &Config,
+    link: Option<&LinkId>,
+    probe: &Probe,
+    now: u64,
+) -> Reading {
     let v = config.probe_view(probe);
-    h.aggregate(probe, now, v.window_secs, v.aggregate)
+    h.reading_on(link, probe, now, v.window_secs, v.aggregate)
 }
 
 fn value_text(section: Section, h: &History, config: &Config, shown: &Shown, now: u64) -> String {
@@ -189,17 +201,18 @@ fn value_text(section: Section, h: &History, config: &Config, shown: &Shown, now
         let Some(probe) = first_latency(shown) else {
             return String::new();
         };
-        let st = summary(h, config, probe, now);
-        let loss = format!("{:.0}%", st.loss * 100.0);
-        return match (has(shown, Series::Latency), st.value) {
-            (false, _) => format!("{loss} loss"),
-            // Nothing lost either: nothing was sent lately, as after a Pause.
-            (true, None) if st.loss == 0.0 => "–".into(),
-            (true, None) => "no reply".into(),
-            (true, Some(r)) if st.loss > 0.0 && has(shown, Series::Loss) => {
-                format!("{r:.0}ms {loss}")
+        let now = reading(h, config, probe, now);
+        return match now {
+            Reading::Measured { loss, .. } if !has(shown, Series::Latency) => {
+                format!("{:.0}% loss", loss * 100.0)
             }
-            (true, Some(r)) => model::rtt_text(r as f64),
+            Reading::Measured {
+                value: Some(r),
+                loss,
+            } if loss > 0.0 && has(shown, Series::Loss) => {
+                format!("{r:.0}ms {:.0}%", loss * 100.0)
+            }
+            _ => now.latency_text(),
         };
     }
     let mut metrics = metrics(shown);
@@ -340,22 +353,28 @@ pub fn detail(section: Section, h: &History, config: &Config, now: u64) -> Strin
             let Some(probe) = &latency_probe(config) else {
                 return "No Probe on the Latency Meter".into();
             };
-            let st = summary(h, config, probe, now);
+            let name = config.probe_name(probe);
+            let now = reading(h, config, probe, now);
+            if let Some(why) = now.unsent(probe) {
+                return format!("{name} {why}");
+            }
             let v = config.probe_view(probe);
-            let rtt = match st.value {
-                Some(r) => format!("{} {}", v.aggregate.label(), model::rtt_text(r as f64)),
-                // Nothing lost either: refused by the OS, or not sent lately.
-                None if st.loss == 0.0 => {
-                    return format!("{} no recent result", config.probe_name(probe));
-                }
-                None => "no reply".into(),
+            let (rtt, loss) = match now {
+                Reading::Measured {
+                    value: Some(_),
+                    loss,
+                } => (
+                    format!("{} {}", v.aggregate.label(), now.latency_text()),
+                    loss,
+                ),
+                Reading::Measured { loss, .. } if loss > 0.0 => (now.latency_text(), loss),
+                _ => return format!("{name} no recent result"),
             };
             // The window is the latency's; the loss may cover a longer one.
             format!(
-                "{} {rtt} over {}  {:.0}% loss",
-                config.probe_name(probe),
+                "{name} {rtt} over {}  {:.0}% loss",
                 config::ProbeView::window_label(v.window_secs),
-                st.loss * 100.0,
+                loss * 100.0,
             )
         }
     }
@@ -392,7 +411,7 @@ pub fn status(
         probes
             .into_iter()
             .filter_map(|p| {
-                if h.denied_on(id, &p, now) {
+                if reading_on(h, config, id, &p, now) == Reading::NotSent {
                     return Some(ipc::ProbeStatus {
                         probe: p.to_string(),
                         denied: true,
@@ -541,6 +560,38 @@ mod tests {
             text(&h, 129),
             "Cloudflare IPv4 p95 20 ms over 10 s  33% loss"
         );
+    }
+
+    #[test]
+    fn a_latency_readout_says_why_nothing_was_measured() {
+        let mut config = Config::default();
+        let mut h = History::open(None, config.history_limits());
+        let texts = |h: &History, c: &Config| {
+            let shown = shown_or_default(c, Section::Latency);
+            (
+                value_text(Section::Latency, h, c, &shown, 100),
+                detail(Section::Latency, h, c, 100),
+            )
+        };
+        let is = |v: &str, d: &str| (v.to_string(), d.to_string());
+        assert_eq!(
+            texts(&h, &config),
+            is("–", "Cloudflare IPv4 no recent result")
+        );
+        h.record_denied(None, &latency_probe(&config).unwrap(), 99);
+        assert_eq!(
+            texts(&h, &config),
+            is("not sent", "Cloudflare IPv4 not sent")
+        );
+        let mut own = config::Row::new("icmp://1.0.0.1?via=Wi-Fi".parse().unwrap());
+        own.options.meter = Some(vec!["loss".into()]);
+        config.groups[0].probes.push(own);
+        for m in &mut config.diagnostics.members {
+            m.row.options.meter = Some(vec![]);
+        }
+        let (value, detail) = texts(&h, &config);
+        assert_eq!(value, "no link", "not 0% loss");
+        assert!(detail.ends_with(" Wi-Fi not connected"), "{detail}");
     }
 
     #[test]
