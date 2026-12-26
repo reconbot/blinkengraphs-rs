@@ -727,14 +727,6 @@ impl Config {
         matches!(url.scheme, Scheme::Http { .. }).then(|| url.to_string())
     }
 
-    /// The Hop Trace whose hops the Path draws: the first `trace-*` member that runs (spec
-    /// `rules/path.md`, Inputs).
-    pub fn member_trace(&self) -> Option<Probe> {
-        self.rows()
-            .find(|(role, _)| matches!(role, Some(Role::TraceIp4 | Role::TraceIp6)))
-            .map(|(_, r)| r.url.with_via(self.diagnostics.via()))
-    }
-
     /// Each Hop Trace that runs, with `via` applied, and its name.
     pub fn traces(&self) -> Vec<(Probe, String)> {
         self.rows()
@@ -919,15 +911,6 @@ mod tests {
             "Office line"
         );
         assert_eq!(c.probe_name(&url("trace://1.1.1.1")), "Cloudflare IPv4");
-        assert_eq!(
-            c.member_trace(),
-            Some(url("trace://1.1.1.1")),
-            "the Path reads Diagnostics' trace"
-        );
-        for m in &mut c.diagnostics.members {
-            m.row.options.enabled = Some(false);
-        }
-        assert_eq!(c.member_trace(), None, "not the user's");
     }
 
     #[test]

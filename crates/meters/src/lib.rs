@@ -25,8 +25,13 @@ pub fn shown_or_default(config: &Config, section: Section) -> Vec<(Probe, Series
         .unwrap_or_default()
 }
 
-/// The Probe the Latency Meter follows: the first with latency or loss on it.
-fn latency_probe(shown: &Shown) -> Option<&Probe> {
+/// The Probe the Latency Meter follows, on the Strip or not.
+pub fn latency_probe(config: &Config) -> Option<Probe> {
+    first_latency(&shown_or_default(config, Section::Latency)).cloned()
+}
+
+/// The first Probe with latency or loss on the Meter.
+fn first_latency(shown: &Shown) -> Option<&Probe> {
     shown
         .iter()
         .find(|(_, s)| matches!(s, Series::Latency | Series::Loss))
@@ -64,7 +69,7 @@ impl Data {
 
 fn series(section: Section, h: &History, shown: &Shown, n: usize, now: u64) -> Data {
     if section == Section::Latency {
-        let Some(probe) = latency_probe(shown) else {
+        let Some(probe) = first_latency(shown) else {
             return Data::Level(vec![]);
         };
         // One column a second, so a Pause shows as empty columns rather than old and new results
@@ -181,7 +186,7 @@ fn value_text(section: Section, h: &History, config: &Config, shown: &Shown, now
     let s = h.last_sample();
     let get = |m| s.map(|s| s.get(m)).unwrap_or(0.0);
     if section == Section::Latency {
-        let Some(probe) = latency_probe(shown) else {
+        let Some(probe) = first_latency(shown) else {
             return String::new();
         };
         let st = summary(h, config, probe, now);
@@ -330,8 +335,7 @@ pub fn detail(section: Section, h: &History, config: &Config, now: u64) -> Strin
             get(Metric::DiskResponse)
         ),
         Section::Latency => {
-            let shown = shown_or_default(config, section);
-            let Some(probe) = latency_probe(&shown) else {
+            let Some(probe) = &latency_probe(config) else {
                 return "No Probe on the Latency Meter".into();
             };
             let st = summary(h, config, probe, now);
@@ -478,6 +482,22 @@ mod tests {
                 "{section:?} drew nothing"
             );
         }
+    }
+
+    #[test]
+    fn the_latency_meter_follows_the_first_probe_on_it_else_the_ipv4_member() {
+        let url = |u: &str| Some(u.parse::<Probe>().unwrap());
+        let mut c = Config::default();
+        let mut own = config::Row::new(url("icmp://1.0.0.1").unwrap());
+        own.options.meter = Some(vec!["latency".into()]);
+        c.groups[0].probes.push(own);
+        assert_eq!(latency_probe(&c), url("icmp://1.1.1.1"));
+        for m in &mut c.diagnostics.members {
+            m.row.options.meter = Some(vec![]);
+        }
+        assert_eq!(latency_probe(&c), url("icmp://1.0.0.1"));
+        c.groups.clear();
+        assert_eq!(latency_probe(&c), url("icmp://1.1.1.1"));
     }
 
     #[test]

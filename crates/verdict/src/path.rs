@@ -1,7 +1,8 @@
 //! The Path (spec rules/path.md): this PC, the Gateway, the ISP and the target in one line, each
 //! stop in the color of its loss, so where the loss starts shows where the fault is.
 
-use crate::Severity;
+use crate::{Member, Severity};
+use model::{Probe, Role};
 use std::net::IpAddr;
 
 /// A Probe's latency and loss, as its stats give them.
@@ -38,8 +39,39 @@ pub struct Stop {
     pub hop: Option<Hop>,
 }
 
-/// The stops, in order; one without its input is left out.
-pub fn stops(gateway: Option<Stat>, target: Stat, hops: Option<&[Hop]>) -> Vec<Stop> {
+#[derive(Clone, Debug, PartialEq)]
+pub struct Path {
+    /// The Internet member the Path ends at.
+    pub target: Probe,
+    /// In order; one without its input is left out.
+    pub stops: Vec<Stop>,
+}
+
+/// The Path through the Diagnostics members with stats, and each trace member's hop table, in
+/// any order. `None` until an Internet member has stats (spec `rules/path.md`, Inputs).
+pub fn of(members: &[Member], tables: &[(Role, Vec<Hop>)]) -> Option<Path> {
+    let member = |wanted: fn(Role) -> bool| {
+        Role::ALL
+            .into_iter()
+            .filter(|r| wanted(*r))
+            .find_map(|r| members.iter().find(|m| m.role == r))
+    };
+    let stat = |m: &Member| Stat {
+        rtt_ms: m.stat.rtt_ms,
+        loss: m.stat.loss,
+    };
+    let target = member(Role::is_internet)?;
+    let gateway = member(|r| r == Role::Gateway).map(stat);
+    let hops = [Role::TraceIp4, Role::TraceIp6]
+        .into_iter()
+        .find_map(|r| tables.iter().find(|(t, h)| *t == r && !h.is_empty()));
+    Some(Path {
+        target: target.probe.clone(),
+        stops: stops(gateway, stat(target), hops.map(|(_, h)| h.as_slice())),
+    })
+}
+
+fn stops(gateway: Option<Stat>, target: Stat, hops: Option<&[Hop]>) -> Vec<Stop> {
     let stop = |kind, stat: Stat, hop| Stop {
         kind,
         stat: Some(stat),
@@ -85,7 +117,7 @@ pub fn severity(loss: f32) -> Severity {
 /// farthest TTL tried): the first with a public address, or a CGNAT one, which the ISP runs.
 /// While the target loses, the first from there on that loses too, so the stop shows where the
 /// loss starts, as the Verdict's "ISP problem" says, rather than a clean edge router ahead of it.
-pub fn isp_hop(hops: &[Hop], target_losing: bool) -> Option<Hop> {
+fn isp_hop(hops: &[Hop], target_losing: bool) -> Option<Hop> {
     let candidates = &hops[..hops.len().saturating_sub(1)];
     let first = candidates.iter().position(|h| match h.addr {
         Some(IpAddr::V4(a)) => !(a.is_private() || a.is_link_local() || a.is_loopback()),

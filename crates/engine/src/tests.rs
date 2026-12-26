@@ -753,3 +753,67 @@ fn a_probe_the_os_refused_is_denied_on_its_link_not_lost() {
         "nothing recorded, not a loss"
     );
 }
+
+/// History on `link` with 20 replies per Probe, `rtt` ms each.
+fn replied(link: &model::Link, probes: &[(&str, f32)]) -> History {
+    let mut h = History::open_at(None, Config::default().history_limits(), 0.0, false);
+    h.set_followed(Some(link.id.clone()), 0);
+    for at in AT - 20..AT {
+        let round: Vec<_> = probes
+            .iter()
+            .map(|(url, rtt)| model::ProbeResult {
+                probe: url.parse().unwrap(),
+                at,
+                rtt_ms: Some(*rtt),
+            })
+            .collect();
+        h.record_round(Some(&link.id), &round, &[]);
+    }
+    h
+}
+
+#[test]
+fn the_path_ends_at_a_diagnostics_member_whatever_the_user_adds() {
+    let wifi = link(2, "Wi-Fi", false);
+    let mut c = Config::default();
+    let own = "icmp://1.0.0.1".parse().unwrap();
+    c.groups[0].probes.push(config::Row::new(own));
+    let links = [wifi.clone()];
+    let h = replied(&wifi, &[("icmp://1.0.0.1", 5.0), ("icmp://1.1.1.1", 14.0)]);
+    let p = path(&h, &c, &links, AT).expect("a Path");
+    assert_eq!(p.target, icmp_1111());
+    assert_eq!(p.stops.last().unwrap().stat.unwrap().rtt_ms, Some(14.0));
+    let h = replied(&wifi, &[("icmp://1.0.0.1", 5.0)]);
+    assert_eq!(path(&h, &c, &links, AT), None, "no member has replied");
+}
+
+#[test]
+fn there_is_no_path_with_diagnostics_off() {
+    let wifi = link(2, "Wi-Fi", false);
+    let mut c = Config::default();
+    c.diagnostics.enabled = false;
+    let h = replied(&wifi, &[("icmp://1.1.1.1", 14.0)]);
+    assert_eq!(path(&h, &c, &[wifi], AT), None);
+}
+
+#[test]
+fn through_a_vpn_the_path_s_gateway_is_the_carrying_link_s() {
+    let mut vpn = link(1, "Tailscale", false);
+    vpn.kind = model::LinkKind::Vpn;
+    let wifi = link(2, "Wi-Fi", false);
+    let mut h = replied(&wifi, &[("icmp://gateway", 2.0)]);
+    h.set_followed(Some(vpn.id.clone()), AT);
+    let one = model::ProbeResult {
+        probe: icmp_1111(),
+        at: AT - 1,
+        rtt_ms: Some(30.0),
+    };
+    h.record_round(Some(&vpn.id), &[one], &[]);
+    let p = path(&h, &Config::default(), &[vpn, wifi], AT).unwrap();
+    let rtts: Vec<_> = p
+        .stops
+        .iter()
+        .map(|s| s.stat.and_then(|s| s.rtt_ms))
+        .collect();
+    assert_eq!(rtts, [None, Some(2.0), Some(30.0)]);
+}
