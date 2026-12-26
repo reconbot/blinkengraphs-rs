@@ -1,5 +1,12 @@
 # Changelog
 
+## [3.0.1](https://github.com/reconbot/blinkengraphs-rs/compare/v3.0.0...v3.0.1) (2026-12-26)
+
+
+### Bug Fixes
+
+* the Latency readout dates its latency, not its loss ([#9](https://github.com/reconbot/blinkengraphs-rs/issues/9)) ([6086ccb](https://github.com/reconbot/blinkengraphs-rs/commit/6086ccb864b4f2ff88398841cc0889b0a6dd2ec2))
+
 ## [3.0.0](https://github.com/reconbot/blinkengraphs-rs/compare/v2.0.0...v3.0.0) (2026-12-26)
 
 
