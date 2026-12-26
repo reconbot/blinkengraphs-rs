@@ -1,5 +1,16 @@
 # Changelog
 
+## [3.0.0](https://github.com/reconbot/blinkengraphs-rs/compare/v2.0.0...v3.0.0) (2026-12-26)
+
+
+### ⚠ BREAKING CHANGES
+
+* history::probe_stats takes the latency window, history::Limits gains hop_latency_window and latency_window_s, and verdict::path::Hop reads p95_ms in place of avg_ms.
+
+### Features
+
+* latency is p95 of the last 10 s ([#7](https://github.com/reconbot/blinkengraphs-rs/issues/7)) ([ee70f34](https://github.com/reconbot/blinkengraphs-rs/commit/ee70f34bf47193913be226bf85f85feed6230309))
+
 ## [2.0.0](https://github.com/reconbot/blinkengraphs-rs/compare/v1.1.0...v2.0.0) (2026-12-26)
 
 
