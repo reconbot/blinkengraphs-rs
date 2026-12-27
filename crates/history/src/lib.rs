@@ -167,6 +167,11 @@ struct Cached {
     archive: Archive,
 }
 
+/// Times on disk later than this past the launch came from a clock that was wrong then.
+const CLOCK_SLACK_S: u64 = 3600;
+/// November 2023: a launch before it has a wrong clock itself, and says nothing about what is on disk.
+const CLOCK_SET: u64 = 1_700_000_000;
+
 /// Raw reaches disk this often, inside the spec's 10 s bound (spec `rules/history.md`, Raw).
 const RAW_WRITE_S: u64 = 5;
 
@@ -237,14 +242,20 @@ impl History {
     pub fn open_at(db: Option<&Path>, limits: Limits, launch: f64, at_sign_in: bool) -> Self {
         let store = Store::open(db);
         let now = launch as u64;
-        let cursors = [0, 1, 2].map(|i| store.cursor(i));
+        let until = if now < CLOCK_SET {
+            i64::MAX as u64
+        } else {
+            now + CLOCK_SLACK_S
+        };
+        // An Archive said to be written up to next year would write nothing until then.
+        let cursors = [0, 1, 2].map(|i| store.cursor(i).filter(|c| *c <= until));
         // Raw for steps not yet written is reloaded too, so a restart writes them.
         let since = now.saturating_sub(limits.raw_s);
         let since = cursors[0].map_or(since, |c| since.min(c.saturating_sub(1)));
         let mut h = Self {
             limits,
             raw: HashMap::new(),
-            pauses: store.load_pauses(since as f64),
+            pauses: store.load_pauses(since as f64, until as f64),
             hops: HashMap::new(),
             denied: HashMap::new(),
             intervals: HashMap::new(),
@@ -266,20 +277,20 @@ impl History {
             store,
         };
         let mut newest = None;
-        for (id, at, v) in h.store.load_raw(since) {
+        for (id, at, v) in h.store.load_raw(since, until) {
             if let Some(key) = Key::from_id(&id) {
                 newest = newest.max(Some(at));
                 h.push(key, at, v);
             }
         }
         // Hop rows and Link changes live in Raw too, so a restart keeps them.
-        for (series, mut hop) in h.store.load_hops(since) {
+        for (series, mut hop) in h.store.load_hops(since, until) {
             if let Some(Key::Probe(link, trace)) = Key::from_id(&series) {
                 hop.trace = trace;
                 h.track_hop(link, &hop);
             }
         }
-        h.link_changes = h.store.load_link_changes().into();
+        h.link_changes = h.store.load_link_changes(until).into();
         let pause_s =
             Resume::Launch { at_sign_in }.pause_s(h.limits.settle_s, h.limits.wake_delay_s);
         let end = launch + pause_s;
@@ -287,7 +298,7 @@ impl History {
             open.end = end;
             h.unwritten_pauses.push(*open);
         } else {
-            let newest = newest.max(h.store.alive());
+            let newest = newest.max(h.store.alive().filter(|at| *at <= until));
             let p = Pause::at_launch(newest, launch, pause_s);
             if p.begin < p.end {
                 h.pauses.push(p);
@@ -928,8 +939,18 @@ impl History {
     fn maintain(&mut self, now: u64) {
         self.clock = self.clock.max(now);
         let now = self.clock;
-        for level in 0..3 {
-            self.write_due(level, now);
+        let wrote = [0, 1, 2].map(|level| self.write_due(level, now));
+        // Dropped only once every Archive is written: after a long absence the next one still
+        // needs what this one no longer keeps.
+        for (level, _) in wrote.iter().enumerate().filter(|w| *w.1) {
+            let (step, rows) = self.limits.archives[level];
+            // Rows go once `m + step ≤ now − rows × step` (spec `rules/history.md`, Archives).
+            if let Some(limit) = now.checked_sub((rows + 1) * step) {
+                self.store.retain(level, limit + 1);
+            }
+        }
+        if wrote[0] {
+            self.storage = self.measure();
         }
         let keep = self.raw_floor();
         for q in self.raw.values_mut() {
@@ -998,24 +1019,30 @@ impl History {
     }
 
     /// Writes each step of Archive `level` that is due by `now`, skipping stretches with nothing in them.
-    fn write_due(&mut self, level: usize, now: u64) {
-        let (step, rows) = self.limits.archives[level];
+    /// Whether any was.
+    fn write_due(&mut self, level: usize, now: u64) -> bool {
+        let step = self.limits.archives[level].0;
         let g = self.limits.grace_s;
-        let first = if level == 0 {
-            self.raw
-                .values()
-                .filter_map(|q| q.front().map(|(t, _)| *t))
-                .min()
-        } else {
-            self.cursors[level - 1]
+        let first = |h: &Self| {
+            if level == 0 {
+                h.raw
+                    .values()
+                    .filter_map(|q| q.front().map(|(t, _)| *t))
+                    .min()
+            } else {
+                // The Archive below may hold steps from before this launch that this one never reached.
+                let below = h.store.next_step(level - 1, 0);
+                below.into_iter().chain(h.cursors[level - 1]).min()
+            }
         };
-        let Some(cursor) = self.cursors[level].or(first.map(|t| t / step * step)) else {
-            return;
+        let Some(cursor) = self.cursors[level].or_else(|| first(self).map(|t| t / step * step))
+        else {
+            return false;
         };
         self.cursors[level] = Some(cursor);
         let mut wrote = false;
         while let Some(m) = self.cursors[level].filter(|m| written(*m, step, now, g)) {
-            let next = self.next_data(level, m).map(|t| t / step * step);
+            let next = self.next_data(level, m, now).map(|t| t / step * step);
             // The last step due is the one ending g s or more before now.
             let after_due = (now - g - step) / step * step + step;
             let target = next.unwrap_or(after_due).min(after_due);
@@ -1028,38 +1055,40 @@ impl History {
             wrote = true;
         }
         if wrote {
-            // Rows go once `m + step ≤ now − rows × step` (spec `rules/history.md`, Archives).
-            if let Some(limit) = now.checked_sub((rows + 1) * step) {
-                self.store.retain(level, limit + 1);
-            }
             self.generation += 1;
-            if level == 0 {
-                self.storage = self.measure();
-            }
         }
+        wrote
     }
 
     /// The first time at or after `m` with anything for Archive `level` to write.
-    fn next_data(&self, level: usize, m: u64) -> Option<u64> {
-        if level > 0 {
-            return self.store.next_step(level - 1, m);
-        }
-        let raw = self
-            .raw
-            .values()
-            .filter_map(|q| q.iter().find(|(t, _)| *t >= m).map(|(t, _)| *t))
-            .min();
+    ///
+    /// Of a Pause, only the steps this Archive still keeps: one that began when the clock said
+    /// 1970 spans millions.
+    fn next_data(&self, level: usize, m: u64, now: u64) -> Option<u64> {
+        let results = if level > 0 {
+            self.store.next_step(level - 1, m)
+        } else {
+            self.raw
+                .values()
+                .filter_map(|q| q.iter().find(|(t, _)| *t >= m).map(|(t, _)| *t))
+                .min()
+        };
+        let (step, rows) = self.limits.archives[level];
+        let from = m.max(now.saturating_sub(rows * step)) as f64;
         let paused = self
             .pauses
             .iter()
-            .filter(|p| p.end > m as f64)
-            .map(|p| (p.begin.max(m as f64)) as u64)
+            .filter(|p| p.end > from)
+            .map(|p| p.begin.max(from) as u64)
             .min();
-        raw.into_iter().chain(paused).min()
+        results.into_iter().chain(paused).min()
     }
 
     fn write_step(&mut self, level: usize, m: u64) {
         let step = self.limits.archives[level].0;
+        // The Archive below has no Paused seconds for steps it doesn't keep, and Raw's Pauses may
+        // no longer reach back: whichever knows more.
+        let direct = paused_s(&self.pauses, m as f64, (m + step) as f64);
         let (rows, paused): (Vec<(String, Row)>, f64) = if level == 0 {
             let rows = self
                 .raw
@@ -1073,7 +1102,7 @@ impl History {
                     (!vs.is_empty()).then(|| (key.id(), Row::of(&vs)))
                 })
                 .collect();
-            (rows, paused_s(&self.pauses, m as f64, (m + step) as f64))
+            (rows, direct)
         } else {
             let rows = self
                 .store
@@ -1093,8 +1122,8 @@ impl History {
                 .into_iter()
                 .filter(|(x, _)| *x < m + step)
                 .map(|(_, s)| s)
-                .sum();
-            (rows, paused)
+                .sum::<f64>();
+            (rows, paused.max(direct))
         };
         self.store.write_step(level, m, &rows, paused, m + step);
     }
@@ -1231,7 +1260,9 @@ pub fn export(
         if !filter.names(&series) {
             continue;
         }
-        let m = store::row(r, 3).map_err(err)?;
+        let Ok(m) = store::row(r, 3) else {
+            continue;
+        };
         let archive = r.get::<_, i64>(1).map_err(err)? as usize;
         out_rows.push(records::Row {
             key: series,

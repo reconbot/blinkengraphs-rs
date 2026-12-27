@@ -58,6 +58,21 @@ impl Row {
         self.sketch.merge(&o.sketch);
     }
 
+    /// Whether recording could have made it. One read from damaged storage may not be: its
+    /// extremes the wrong way round, or its counts too big to add.
+    pub fn is_sound(&self) -> bool {
+        // A result a second for thirty thousand years.
+        const MOST: u64 = 1 << 40;
+        self.n <= MOST
+            && self.lost <= MOST
+            && self.sketch.checked_n() == Some(self.n)
+            && (self.n == 0
+                || self.sum.is_finite()
+                    && self.min.is_finite()
+                    && self.max.is_finite()
+                    && self.min <= self.max)
+    }
+
     pub fn value(&self, agg: Aggregate) -> Option<f64> {
         if self.n == 0 {
             return None;

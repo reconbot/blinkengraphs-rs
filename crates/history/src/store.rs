@@ -37,26 +37,70 @@ pub(crate) struct Store {
     seq: i64,
 }
 
+/// Whether SQLite says the file itself is bad, rather than that it can't be read now.
+fn is_damage(e: &rusqlite::Error) -> bool {
+    use rusqlite::ErrorCode::{DatabaseCorrupt, NotADatabase};
+    matches!(e.sqlite_error_code(), Some(DatabaseCorrupt | NotADatabase))
+}
+
+/// Moves a damaged database out of the way, replacing one moved before.
+fn set_aside(path: &Path) -> std::io::Result<()> {
+    let with = |p: &Path, end: &str| {
+        let mut s = p.as_os_str().to_owned();
+        s.push(end);
+        std::path::PathBuf::from(s)
+    };
+    let aside = path.with_extension("damaged.db");
+    std::fs::rename(path, &aside)?;
+    // Its log is of no use to a new file, which would try to replay it.
+    for end in ["-wal", "-shm"] {
+        let _ = std::fs::rename(with(path, end), with(&aside, end));
+    }
+    Ok(())
+}
+
 impl Store {
+    /// A damaged file is set aside and a new one started, or nothing would be saved again.
     pub fn open(path: Option<&Path>) -> Store {
         let db = path.and_then(|p| {
             if let Some(dir) = p.parent() {
                 std::fs::create_dir_all(dir).ok()?;
             }
-            let c = Connection::open(p).ok()?;
-            let version: i64 = c
-                .query_row("PRAGMA user_version", [], |r| r.get(0))
-                .ok()?;
-            if version < SCHEMA {
-                c.execute_batch(
-                    "DROP TABLE IF EXISTS minute; DROP TABLE IF EXISTS recent;
-                     DROP TABLE IF EXISTS rollup; DROP TABLE IF EXISTS key;",
-                )
-                .ok()?;
+            match Self::connect(p) {
+                Err(e) if is_damage(&e) => {
+                    set_aside(p).ok()?;
+                    Self::connect(p).ok()
+                }
+                c => c.ok(),
             }
-            // NORMAL: a commit survives a crash or kill; power loss costs at most the last few
-            // (win research 07 §5).
-            c.execute_batch(&format!(
+        });
+        let seq = db
+            .as_ref()
+            .and_then(|c| {
+                c.query_row("SELECT COALESCE(MAX(seq), 0) FROM raw", [], |r| r.get(0))
+                    .ok()
+            })
+            .unwrap_or(0);
+        Store {
+            db,
+            mem: HashMap::new(),
+            mem_paused: Default::default(),
+            seq,
+        }
+    }
+
+    fn connect(path: &Path) -> rusqlite::Result<Connection> {
+        let c = Connection::open(path)?;
+        let version: i64 = c.query_row("PRAGMA user_version", [], |r| r.get(0))?;
+        if version < SCHEMA {
+            c.execute_batch(
+                "DROP TABLE IF EXISTS minute; DROP TABLE IF EXISTS recent;
+                     DROP TABLE IF EXISTS rollup; DROP TABLE IF EXISTS key;",
+            )?;
+        }
+        // NORMAL: a commit survives a crash or kill; power loss costs at most the last few
+        // (win research 07 §5).
+        c.execute_batch(&format!(
                 "PRAGMA journal_mode=WAL;
                  PRAGMA synchronous=NORMAL;
                  CREATE TABLE IF NOT EXISTS key (id INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE);
@@ -84,22 +128,16 @@ impl Store {
                    body TEXT NOT NULL, PRIMARY KEY (rule, start)) WITHOUT ROWID;
                  PRAGMA user_version = {SCHEMA};"
             ))
-            .ok()?;
-            Some(c)
-        });
-        let seq = db
-            .as_ref()
-            .and_then(|c| {
-                c.query_row("SELECT COALESCE(MAX(seq), 0) FROM raw", [], |r| r.get(0))
-                    .ok()
-            })
-            .unwrap_or(0);
-        Store {
-            db,
-            mem: HashMap::new(),
-            mem_paused: Default::default(),
-            seq,
+            ?;
+        // Damage past the first page shows only when it is read, and a write then fails for good.
+        let check: String = c.query_row("PRAGMA quick_check(1)", [], |r| r.get(0))?;
+        if check != "ok" {
+            return Err(rusqlite::Error::SqliteFailure(
+                rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_CORRUPT),
+                Some(check),
+            ));
         }
+        Ok(c)
     }
 
     /// Deletes everything recorded; the schema stays.
@@ -126,39 +164,48 @@ impl Store {
         self.db.is_some()
     }
 
-    /// Raw results with `at > since`, by key, in `at` then arrival order.
-    pub fn load_raw(&self, since: u64) -> Vec<(String, u64, Option<f32>)> {
+    /// Raw results with `since < at ≤ until`, by key, in `at` then arrival order.
+    pub fn load_raw(&self, since: u64, until: u64) -> Vec<(String, u64, Option<f32>)> {
         let Some(c) = &self.db else { return vec![] };
         c.prepare(
             "SELECT k.name, r.at, r.v FROM raw r JOIN key k ON k.id = r.key
-             WHERE r.at > ?1 ORDER BY r.at, r.seq",
+             WHERE r.at > ?1 AND r.at <= ?2 ORDER BY r.at, r.seq",
         )
         .and_then(|mut s| {
-            s.query_map(params![since as i64], |r| {
+            s.query_map(params![since as i64, until as i64], |r| {
                 Ok((
                     r.get::<_, String>(0)?,
                     r.get::<_, i64>(1)? as u64,
                     r.get::<_, Option<f64>>(2)?.map(|v| v as f32),
                 ))
             })
-            .map(|rows| rows.flatten().collect())
+            .map(|rows| {
+                rows.flatten()
+                    .filter(|r: &(_, _, Option<f32>)| r.2.is_none_or(f32::is_finite))
+                    .collect()
+            })
         })
         .unwrap_or_default()
     }
 
-    pub fn load_pauses(&self, since: f64) -> Vec<Pause> {
+    /// Pauses that end after `since` and began by `until`. One still open ends at infinity.
+    pub fn load_pauses(&self, since: f64, until: f64) -> Vec<Pause> {
         let Some(c) = &self.db else { return vec![] };
-        c.prepare("SELECT begin, end FROM pause WHERE end > ?1 ORDER BY begin")
-            .and_then(|mut s| {
-                s.query_map(params![since], |r| {
-                    Ok(Pause {
-                        begin: r.get(0)?,
-                        end: r.get(1)?,
-                    })
+        c.prepare(
+            "SELECT begin, end FROM pause
+             WHERE end > ?1 AND begin >= 0 AND begin <= ?2 AND end > begin
+               AND (end <= ?2 OR end = 9e999) ORDER BY begin",
+        )
+        .and_then(|mut s| {
+            s.query_map(params![since, until], |r| {
+                Ok(Pause {
+                    begin: r.get(0)?,
+                    end: r.get(1)?,
                 })
-                .map(|rows| rows.flatten().collect())
             })
-            .unwrap_or_default()
+            .map(|rows| rows.flatten().collect())
+        })
+        .unwrap_or_default()
     }
 
     /// Appends Raw results and records Pauses in one transaction, and drops Raw and Pauses
@@ -240,14 +287,15 @@ impl Store {
             .unwrap_or_default()
     }
 
-    /// Hop results with `at > since`, oldest first, by series (a Probe key's id).
-    pub fn load_hops(&self, since: u64) -> Vec<(String, model::HopResult)> {
+    /// Hop results with `since < at ≤ until`, oldest first, by series (a Probe key's id).
+    pub fn load_hops(&self, since: u64, until: u64) -> Vec<(String, model::HopResult)> {
         let Some(c) = &self.db else { return vec![] };
         c.prepare(
-            "SELECT series, at, ttl, addr, rtt, reached FROM hop WHERE at > ?1 ORDER BY at, rowid",
+            "SELECT series, at, ttl, addr, rtt, reached FROM hop
+             WHERE at > ?1 AND at <= ?2 AND ttl BETWEEN 1 AND 255 ORDER BY at, rowid",
         )
         .and_then(|mut s| {
-            s.query_map(params![since as i64], |r| {
+            s.query_map(params![since as i64, until as i64], |r| {
                 let addr: Option<String> = r.get(3)?;
                 Ok((
                     r.get::<_, String>(0)?,
@@ -266,12 +314,12 @@ impl Store {
         .unwrap_or_default()
     }
 
-    /// Link changes, oldest first.
-    pub fn load_link_changes(&self) -> Vec<(u64, Option<model::LinkId>)> {
+    /// Link changes by `until`, oldest first.
+    pub fn load_link_changes(&self, until: u64) -> Vec<(u64, Option<model::LinkId>)> {
         let Some(c) = &self.db else { return vec![] };
-        c.prepare("SELECT at, link FROM link_change ORDER BY at, rowid")
+        c.prepare("SELECT at, link FROM link_change WHERE at BETWEEN 0 AND ?1 ORDER BY at, rowid")
             .and_then(|mut s| {
-                s.query_map([], |r| {
+                s.query_map(params![until as i64], |r| {
                     let link: Option<String> = r.get(1)?;
                     Ok((
                         r.get::<_, i64>(0)? as u64,
@@ -290,7 +338,7 @@ impl Store {
             r.get::<_, i64>(0)
         })
         .ok()
-        .map(|at| at as u64)
+        .and_then(|at| at.try_into().ok())
     }
 
     pub fn cursor(&self, archive: usize) -> Option<u64> {
@@ -301,7 +349,7 @@ impl Store {
             |r| r.get::<_, i64>(0),
         )
         .ok()
-        .map(|m| m as u64)
+        .and_then(|m| m.try_into().ok())
     }
 
     /// Writes one step of one Archive: its Rows, its Paused seconds, and the cursor past it.
@@ -456,7 +504,12 @@ impl Store {
                     s.query_map(params![archive as i64, from as i64], |r| {
                         Ok((r.get::<_, i64>(0)? as u64, r.get::<_, f64>(1)?))
                     })
-                    .map(|rows| rows.flatten().collect())
+                    .map(|rows| {
+                        // No step is longer than a day.
+                        rows.flatten()
+                            .filter(|p: &(u64, f64)| (0.0..=86_400.0).contains(&p.1))
+                            .collect()
+                    })
                 })
                 .unwrap_or_default(),
             None => self.mem_paused[archive]
@@ -520,7 +573,7 @@ impl Store {
         match &self.db {
             Some(c) => c
                 .query_row(
-                    "SELECT MIN(m) FROM row WHERE archive = ?1",
+                    "SELECT MIN(m) FROM row WHERE archive = ?1 AND m >= 0",
                     params![archive as i64],
                     |r| r.get::<_, Option<i64>>(0),
                 )
@@ -548,15 +601,21 @@ impl Store {
     }
 }
 
-/// A Row from columns `n, lost, sum, min, max, sk` starting at `i`.
+/// A Row from columns `n, lost, sum, min, max, sk` starting at `i`; an error when it holds what
+/// no Row can (`Row::is_sound`).
 pub(crate) fn row(r: &rusqlite::Row, i: usize) -> rusqlite::Result<Row> {
     let sk: Vec<u8> = r.get(i + 5)?;
-    Ok(Row {
+    let row = Row {
         n: r.get::<_, i64>(i)? as u64,
         lost: r.get::<_, i64>(i + 1)? as u64,
         sum: r.get::<_, Option<f64>>(i + 2)?.unwrap_or(0.0),
         min: r.get::<_, Option<f64>>(i + 3)?.unwrap_or(f64::INFINITY),
         max: r.get::<_, Option<f64>>(i + 4)?.unwrap_or(f64::NEG_INFINITY),
         sketch: Sketch::decode(&sk).unwrap_or_default(),
-    })
+    };
+    if row.is_sound() {
+        Ok(row)
+    } else {
+        Err(rusqlite::Error::IntegralValueOutOfRange(i, row.n as i64))
+    }
 }
