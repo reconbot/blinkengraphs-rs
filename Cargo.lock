@@ -183,7 +183,7 @@ version = "4.0.1"
 dependencies = [
  "history",
  "model",
- "palette 3.0.0",
+ "palette 4.0.1",
  "probe",
  "serde",
  "serde_json",
@@ -199,7 +199,7 @@ dependencies = [
  "history",
  "meters",
  "model",
- "palette 3.0.0",
+ "palette 4.0.1",
  "probe",
  "records",
  "render",
@@ -976,7 +976,7 @@ version = "4.0.1"
 dependencies = [
  "ab_glyph",
  "model",
- "palette 3.0.0",
+ "palette 4.0.1",
  "tiny-skia",
 ]
 

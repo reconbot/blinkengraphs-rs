@@ -30,6 +30,20 @@ pub fn forget() {
     c.clear();
 }
 
+/// The most addresses looked up before the next [`forget`]. A path has tens; replies can come from as
+/// many addresses as someone cares to forge.
+const MAX_LOOKUPS: usize = 1024;
+
+/// Whoever owns an address writes its name, and apps print it in tables and terminals, so one that
+/// could rearrange either counts as no name, as does one longer than DNS allows (RFC 1035 §2.3.4).
+fn shown(name: &str) -> bool {
+    !name.is_empty()
+        && name.len() <= 255
+        && name
+            .chars()
+            .all(|c| c.is_alphanumeric() || c.is_ascii_graphic() || c == ' ')
+}
+
 /// The PTR name for `addr`, cached for the session. The first call starts a background lookup
 /// and returns `None`, as does an address without a name; a lookup never blocks the caller.
 pub fn name(addr: IpAddr) -> Option<String> {
@@ -37,13 +51,14 @@ pub fn name(addr: IpAddr) -> Option<String> {
     match c.get(&addr) {
         Some(Entry::Done(n)) => return n.clone(),
         Some(Entry::Pending) => return None,
+        None if c.len() >= MAX_LOOKUPS => return None,
         None => {}
     }
     c.insert(addr, Entry::Pending);
     let generation = GENERATION.load(Ordering::SeqCst);
     drop(c);
     thread::spawn(move || {
-        let n = lookup(addr);
+        let n = lookup(addr).filter(|n| shown(n));
         let mut c = cache().lock().unwrap();
         if GENERATION.load(Ordering::SeqCst) == generation {
             c.insert(addr, Entry::Done(n));
@@ -80,6 +95,43 @@ mod tests {
         let a: IpAddr = "192.0.2.1".parse().unwrap();
         assert_eq!(name(a), None);
         assert!(cache().lock().unwrap().contains_key(&a));
+    }
+
+    #[test]
+    fn a_name_that_could_rearrange_a_screen_is_no_name() {
+        for good in [
+            "ae-1.r20.example.net",
+            "bücher.example",
+            "Living Room.local",
+        ] {
+            assert!(shown(good), "{good}");
+        }
+        let long = "a".repeat(256);
+        for bad in [
+            "",
+            "a\u{1b}[2J",
+            "a\nb",
+            "a\u{202e}b",
+            "a\u{200b}b",
+            "\u{fffd}",
+            &long,
+        ] {
+            assert!(!shown(bad), "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn forged_addresses_stop_being_looked_up() {
+        let _serial = SERIAL.lock().unwrap();
+        forget();
+        cache().lock().unwrap().extend(
+            (0..MAX_LOOKUPS as u32)
+                .map(|i| (std::net::Ipv4Addr::from(i).into(), Entry::Done(None))),
+        );
+        let a: IpAddr = "192.0.2.3".parse().unwrap();
+        assert_eq!(name(a), None);
+        assert!(!cache().lock().unwrap().contains_key(&a));
+        forget();
     }
 
     #[test]

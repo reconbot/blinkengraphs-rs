@@ -830,6 +830,7 @@ pub fn https_get(url: &str, timeout: Duration) -> Option<String> {
             0,
         )
     })?;
+    let deadline = Instant::now() + timeout;
     let ms = timeout.as_millis().min(i32::MAX as u128) as i32;
     unsafe { WinHttpSetTimeouts(session.0, ms, ms, ms, ms) };
     let connect =
@@ -868,7 +869,8 @@ pub fn https_get(url: &str, timeout: Duration) -> Option<String> {
     // The body is one address and a newline; anything long is not an answer.
     let mut body = Vec::new();
     let mut buf = [0u8; 512];
-    while body.len() < 4096 {
+    // Each read has a timeout of its own, so a trickle of bytes needs one for them all.
+    while body.len() < 4096 && Instant::now() < deadline {
         let mut n = 0u32;
         let read = unsafe {
             WinHttpReadData(request.0, buf.as_mut_ptr().cast(), buf.len() as u32, &mut n)
