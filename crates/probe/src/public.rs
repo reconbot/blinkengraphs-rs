@@ -44,7 +44,8 @@ pub fn read(v6: bool, dns_txt: Option<&[String]>, https_body: Option<&str>) -> R
             .map(str::to_string)
     };
     let dns = field("remote_ip").and_then(|a| a.parse::<IpAddr>().ok());
-    let asn = field("asn");
+    // The answer is a plain UDP packet, so anyone on the way can write it.
+    let asn = field("asn").filter(|a| a.parse::<u32>().is_ok());
     let https = https_body.and_then(|b| b.trim().parse::<IpAddr>().ok());
     if v6 && let Some(a) = [dns, https].into_iter().flatten().find(IpAddr::is_ipv4) {
         return Reading::Nat64(a);
@@ -154,6 +155,17 @@ fn https_body(url: &str, timeout: Duration) -> Option<String> {
 #[cfg(test)]
 mod lookup_tests {
     use super::*;
+
+    #[test]
+    fn an_asn_that_is_not_a_number_counts_as_none() {
+        for asn in ["\u{1b}[31m1", "13335 (example)", "", "-1", "99999999999"] {
+            let txt = ["remote_ip: 192.0.2.1".to_string(), format!("asn: {asn}")];
+            let Reading::Single { asn, .. } = read(false, Some(&txt), None) else {
+                panic!("one lookup answered");
+            };
+            assert_eq!(asn, None);
+        }
+    }
 
     #[test]
     fn asks_a_server_for_txt_and_reads_the_answer() {

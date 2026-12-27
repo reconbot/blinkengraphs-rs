@@ -171,4 +171,35 @@ mod tests {
         assert_eq!(parse_response(&encode_query(7, QUERY_NAME)), None);
         assert_eq!(parse_response(&[0x12, 0x34, 0x80]), None);
     }
+
+    /// Damaged copies of a good reply, the same ones every run: none may panic.
+    #[test]
+    fn damaged_replies_are_read_without_a_panic() {
+        // SplitMix64: https://prng.di.unimi.it/splitmix64.c
+        let mut state = 1u64;
+        let mut below = |n: usize| {
+            state = state.wrapping_add(0x9e37_79b9_7f4a_7c15);
+            let mut z = state;
+            z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+            z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+            ((z ^ (z >> 31)) % n as u64) as usize
+        };
+        let good = txt_response(9, &["remote_ip: 198.51.100.7", "asn: 64500"]);
+        for _ in 0..50_000 {
+            let mut r = good.clone();
+            for _ in 0..=below(4) {
+                let i = below(r.len());
+                match below(4) {
+                    0 => r[i] = [0, 0x3f, 0x7f, 0x80, 0xc0, 0xff][below(6)],
+                    1 => r[i] = below(256) as u8,
+                    2 => r.truncate(i.max(1)),
+                    _ => r.extend_from_within(i..),
+                }
+            }
+            let _ = parse_response(&r);
+            let txt = txt_answers(&r, 9);
+            let _ = crate::public::read(false, txt.as_deref(), None);
+            let _ = crate::captive::read_response(&r);
+        }
+    }
 }

@@ -5,8 +5,8 @@ use crate::{
 use model::Link;
 use std::{
     hash::{BuildHasher, RandomState},
-    io::ErrorKind,
-    net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, UdpSocket},
+    io::{self, ErrorKind, Read, Write},
+    net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, TcpStream, UdpSocket},
     time::{Duration, Instant},
 };
 
@@ -93,6 +93,41 @@ pub(crate) fn connect<T>(
     }
     #[cfg(not(windows))]
     open(via, to, timeout).map_err(|e| refused(&e))
+}
+
+/// A stream whose reads and writes all end by one deadline. A socket's own timeout starts again at
+/// every byte, so a server that sends one now and then would hold it open for hours.
+pub(crate) struct Deadline {
+    pub tcp: TcpStream,
+    pub deadline: Instant,
+}
+
+impl Deadline {
+    fn left(&self) -> io::Result<Option<Duration>> {
+        let left = self.deadline.saturating_duration_since(Instant::now());
+        if left.is_zero() {
+            return Err(ErrorKind::TimedOut.into());
+        }
+        Ok(Some(left))
+    }
+}
+
+impl Read for Deadline {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        self.tcp.set_read_timeout(self.left()?)?;
+        self.tcp.read(buf)
+    }
+}
+
+impl Write for Deadline {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        self.tcp.set_write_timeout(self.left()?)?;
+        self.tcp.write(buf)
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        self.tcp.flush()
+    }
 }
 
 fn bound(via: Option<&Link>, addr: SocketAddr) -> Option<UdpSocket> {

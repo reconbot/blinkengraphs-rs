@@ -2,6 +2,7 @@
 
 use crate::{
     http::Url,
+    net::Deadline,
     trace::Hop,
     transport::{Echo, HttpAnswer, HttpTiming, Sent},
 };
@@ -637,7 +638,11 @@ fn request(
     .map_err(lost)?;
     let line = String::from_utf8_lossy(&response);
     let mut words = line.split_whitespace();
-    let version = words.next().and_then(|v| v.strip_prefix("HTTP/"));
+    // `1.1`; the log and the terminal repeat it, so nothing longer or stranger counts.
+    let version = words
+        .next()
+        .and_then(|v| v.strip_prefix("HTTP/"))
+        .filter(|v| v.len() <= 3 && v.bytes().all(|b| b.is_ascii_digit() || b == b'.'));
     let status = words.next().and_then(|s| s.parse().ok());
     let (Some(version), Some(status)) = (version, status) else {
         return Err(Sent::Lost);
@@ -689,40 +694,6 @@ fn exchange(s: &mut (impl Read + Write), text: &str) -> io::Result<(Instant, Ins
     }
     let first = first.ok_or(ErrorKind::UnexpectedEof)?;
     Ok((sent, first, out))
-}
-
-/// A socket whose reads and writes all end by one deadline.
-struct Deadline {
-    tcp: TcpStream,
-    deadline: Instant,
-}
-
-impl Deadline {
-    fn left(&self) -> io::Result<Option<Duration>> {
-        let left = self.deadline.saturating_duration_since(Instant::now());
-        if left.is_zero() {
-            return Err(ErrorKind::TimedOut.into());
-        }
-        Ok(Some(left))
-    }
-}
-
-impl Read for Deadline {
-    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
-        self.tcp.set_read_timeout(self.left()?)?;
-        self.tcp.read(buf)
-    }
-}
-
-impl Write for Deadline {
-    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
-        self.tcp.set_write_timeout(self.left()?)?;
-        self.tcp.write(buf)
-    }
-
-    fn flush(&mut self) -> io::Result<()> {
-        self.tcp.flush()
-    }
 }
 
 #[cfg(test)]
@@ -808,6 +779,17 @@ mod tests {
         let t = a.timing.unwrap();
         assert!(t.dns.is_none() && t.tls.is_none());
         assert!(t.connect.unwrap() + t.first_byte.unwrap() <= a.rtt);
+    }
+
+    #[test]
+    fn a_status_line_that_is_not_http_is_no_answer() {
+        for reply in [
+            &b"HTTP/\x1b[2J 200 OK\r\n\r\n"[..],
+            b"HTTP/1.1 99999 OK\r\n\r\n",
+            b"\xff\xfe\r\n\r\n",
+        ] {
+            assert_eq!(http(&serve(reply), T), Sent::Lost);
+        }
     }
 
     #[test]

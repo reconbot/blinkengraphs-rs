@@ -40,14 +40,12 @@ pub fn get(
 ) -> Sent<HttpGet> {
     let start = Instant::now();
     let mut s = match crate::net::connect(via, to, timeout) {
-        Ok(s) => s,
+        Ok(tcp) => crate::net::Deadline {
+            tcp,
+            deadline: start + timeout,
+        },
         Err(sent) => return sent,
     };
-    let rtt = start.elapsed();
-    let left = timeout.saturating_sub(rtt).max(Duration::from_millis(1));
-    if s.set_read_timeout(Some(left)).is_err() || s.set_write_timeout(Some(left)).is_err() {
-        return Sent::Lost;
-    }
     let host = match url.host.parse::<std::net::Ipv6Addr>() {
         Ok(_) => format!("[{}]", url.host),
         Err(_) => url.host.clone(),
@@ -125,6 +123,27 @@ mod tests {
         let (to, url) = serve(b"HTTP/1.1 200 OK\r\n\r\n<form>");
         let r = get(None, to, &url, t).reply().unwrap();
         assert_eq!((r.status, r.body_bytes), (200, 6));
+    }
+
+    /// What came before the timeout is the answer, however slowly more of it trickles in.
+    #[test]
+    fn a_trickle_ends_at_the_timeout() {
+        let l = TcpListener::bind("127.0.0.1:0").unwrap();
+        let to = l.local_addr().unwrap();
+        std::thread::spawn(move || {
+            let (mut c, _) = l.accept().unwrap();
+            let _ = c.write_all(b"HTTP/1.1 200 OK\r\n\r\n");
+            while c.write_all(b"x").is_ok() {
+                std::thread::sleep(Duration::from_millis(50));
+            }
+        });
+        let url = crate::http::Url::parse(&format!("http://{to}/")).unwrap();
+        let start = Instant::now();
+        let r = get(None, to, &url, Duration::from_millis(400))
+            .reply()
+            .unwrap();
+        assert_eq!(r.status, 200);
+        assert!(start.elapsed() < Duration::from_secs(2));
     }
 
     #[test]
