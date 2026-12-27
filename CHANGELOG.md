@@ -1,5 +1,12 @@
 # Changelog
 
+## [4.0.2](https://github.com/reconbot/blinkengraphs-rs/compare/v4.0.1...v4.0.2) (2026-12-27)
+
+
+### Bug Fixes
+
+* a slow or malformed reply can't hold a Probe or reach the terminal ([#16](https://github.com/reconbot/blinkengraphs-rs/issues/16)) ([0a2c4ca](https://github.com/reconbot/blinkengraphs-rs/commit/0a2c4cadec98b3a7e7d3675e457d1989d4c6dc0f))
+
 ## [4.0.1](https://github.com/reconbot/blinkengraphs-rs/compare/v4.0.0...v4.0.1) (2026-12-26)
 
 
