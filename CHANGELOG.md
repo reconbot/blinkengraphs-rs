@@ -1,5 +1,12 @@
 # Changelog
 
+## [4.0.3](https://github.com/reconbot/blinkengraphs-rs/compare/v4.0.2...v4.0.3) (2026-12-27)
+
+
+### Bug Fixes
+
+* History goes on after damage to its file or a wrong clock ([#18](https://github.com/reconbot/blinkengraphs-rs/issues/18)) ([4fa69b2](https://github.com/reconbot/blinkengraphs-rs/commit/4fa69b2aa60ae5d75209f9583877d8e40485c00f))
+
 ## [4.0.2](https://github.com/reconbot/blinkengraphs-rs/compare/v4.0.1...v4.0.2) (2026-12-27)
 
 
