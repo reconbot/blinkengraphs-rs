@@ -57,6 +57,13 @@ impl Sketch {
         }
     }
 
+    /// `n`, unless damage made it more than can be counted.
+    pub fn checked_n(&self) -> Option<u64> {
+        self.counts
+            .values()
+            .try_fold(self.zero, |n, c| n.checked_add(*c))
+    }
+
     pub fn n(&self) -> u64 {
         self.zero + self.counts.values().sum::<u64>()
     }
@@ -102,7 +109,7 @@ impl Sketch {
         };
         let mut prev: i64 = -1;
         while !b.is_empty() {
-            let i = prev + 1 + unleb(&mut b)? as i64;
+            let i = i64::try_from(unleb(&mut b)?).ok()?.checked_add(prev + 1)?;
             let c = unleb(&mut b)?;
             if i >= BUCKETS as i64 {
                 return None;

@@ -39,7 +39,7 @@ pub struct At {
 impl At {
     pub fn secs(s: u64) -> At {
         At {
-            ms: s * 1000,
+            ms: s.saturating_mul(1000),
             fine: false,
         }
     }
