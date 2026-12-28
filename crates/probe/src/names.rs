@@ -58,27 +58,12 @@ pub fn name(addr: IpAddr) -> Option<String> {
     let generation = GENERATION.load(Ordering::SeqCst);
     drop(c);
     thread::spawn(move || {
-        let n = lookup(addr).filter(|n| shown(n));
+        let n = crate::os::reverse_dns(addr).filter(|n| shown(n));
         let mut c = cache().lock().unwrap();
         if GENERATION.load(Ordering::SeqCst) == generation {
             c.insert(addr, Entry::Done(n));
         }
     });
-    None
-}
-
-#[cfg(windows)]
-fn lookup(addr: IpAddr) -> Option<String> {
-    crate::win::reverse_dns(addr)
-}
-
-#[cfg(target_os = "linux")]
-fn lookup(addr: IpAddr) -> Option<String> {
-    crate::linux::reverse_dns(addr)
-}
-
-#[cfg(not(any(windows, target_os = "linux")))]
-fn lookup(_: IpAddr) -> Option<String> {
     None
 }
 

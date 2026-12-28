@@ -139,17 +139,8 @@ fn txt_at(addr: SocketAddr, name: &str, timeout: Duration) -> Option<Vec<String>
 }
 
 /// The body of `GET url` over HTTPS: through WinHTTP on Windows, so TLS and proxies are its own.
-/// Off Windows and Linux there is no HTTPS lookup, and the DNS one stands alone.
 fn https_body(url: &str, timeout: Duration) -> Option<String> {
-    #[cfg(windows)]
-    return crate::win::https_get(url, timeout);
-    #[cfg(target_os = "linux")]
-    return crate::linux::https_get(url, timeout);
-    #[cfg(not(any(windows, target_os = "linux")))]
-    {
-        let _ = (url, timeout);
-        None
-    }
+    crate::os::https_get(url, timeout)
 }
 
 #[cfg(test)]

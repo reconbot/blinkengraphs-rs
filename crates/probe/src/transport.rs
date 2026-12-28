@@ -178,11 +178,11 @@ pub trait Transport: Send + Sync + 'static {
     ) -> Option<Vec<Hop>>;
 }
 
-/// The OS adapter: IP Helper and sockets on Windows, rtnetlink and sockets on Linux; sockets
-/// alone elsewhere, without ICMP.
+/// The OS adapter: IP Helper and sockets on Windows, rtnetlink and sockets on Linux, the routing
+/// socket and sockets on macOS.
 pub struct SystemTransport {
     #[cfg(windows)]
-    icmp: Option<crate::win::Icmp>,
+    icmp: Option<crate::os::Icmp>,
 }
 
 // Derivable only where there is no ICMP handle to open.
@@ -191,7 +191,7 @@ impl Default for SystemTransport {
     fn default() -> Self {
         Self {
             #[cfg(windows)]
-            icmp: crate::win::Icmp::new(),
+            icmp: crate::os::Icmp::new(),
         }
     }
 }
@@ -202,15 +202,7 @@ impl Transport for SystemTransport {
     }
 
     fn routes(&self, via: &Link, to: IpAddr) -> bool {
-        #[cfg(windows)]
-        return crate::win::routes(via, to);
-        #[cfg(target_os = "linux")]
-        return crate::linux::routes(via, to);
-        #[cfg(not(any(windows, target_os = "linux")))]
-        {
-            let _ = (via, to);
-            true
-        }
+        crate::os::routes(via, to)
     }
 
     fn lookup(&self, target: &Target, family: Family) -> Option<IpAddr> {
@@ -255,30 +247,19 @@ impl Transport for SystemTransport {
                     r.map(|r| Echo {
                         from: r.from,
                         rtt: r.rtt,
-                        reached: r.status == crate::win::IP_SUCCESS,
+                        reached: r.status == crate::os::IP_SUCCESS,
                         status: r.status,
                         reply_ttl: r.reply_ttl,
                     })
                 })
                 .collect()
         });
-        #[cfg(target_os = "linux")]
-        return crate::linux::echo(via, requests, timeout);
-        #[cfg(not(any(windows, target_os = "linux")))]
-        {
-            let _ = (via, requests, timeout);
-            None
-        }
+        #[cfg(not(windows))]
+        crate::os::echo(via, requests, timeout)
     }
 
-    #[cfg(windows)]
     fn http(&self, url: &crate::http::Url, timeout: Duration) -> Sent<HttpAnswer> {
-        crate::win::http(url, timeout)
-    }
-
-    #[cfg(target_os = "linux")]
-    fn http(&self, url: &crate::http::Url, timeout: Duration) -> Sent<HttpAnswer> {
-        crate::linux::http(url, timeout)
+        crate::os::http(url, timeout)
     }
 
     fn tcp_trace(
@@ -289,14 +270,6 @@ impl Transport for SystemTransport {
         max_ttl: u8,
         timeout: Duration,
     ) -> Option<Vec<Hop>> {
-        #[cfg(windows)]
-        return Some(crate::win::tcp_trace(via, to, port, max_ttl, timeout));
-        #[cfg(target_os = "linux")]
-        return Some(crate::linux::tcp_trace(via, to, port, max_ttl, timeout));
-        #[cfg(not(any(windows, target_os = "linux")))]
-        {
-            let _ = (via, to, port, max_ttl, timeout);
-            None
-        }
+        Some(crate::os::tcp_trace(via, to, port, max_ttl, timeout))
     }
 }

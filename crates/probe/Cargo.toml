@@ -8,7 +8,7 @@ publish = false
 [dependencies]
 model = { workspace = true }
 
-[target.'cfg(target_os = "linux")'.dependencies]
+[target.'cfg(unix)'.dependencies]
 netdev.workspace = true
 libc = "0.2"
 rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "prefer-post-quantum", "std", "tls12"] }
