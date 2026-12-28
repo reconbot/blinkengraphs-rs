@@ -404,6 +404,10 @@ pub struct Diagnostics {
     /// The spec's, never saved: loading a config takes the current ones.
     #[serde(default, skip_serializing)]
     pub reference_hosts: Vec<ReferenceHost>,
+    /// The Chosen Target's hosts, where a program measures one: its own silence can't say whose
+    /// fault it is, so it is no Reference Host (spec `rules/target.md`).
+    #[serde(skip)]
+    pub chosen: Vec<Target>,
 }
 
 impl Diagnostics {
@@ -422,34 +426,49 @@ impl Diagnostics {
     }
 
     /// Who stands for `m`: its own row, then for an Internet member the first Reference Host that
-    /// isn't its own, so one host's outage is not the internet's.
+    /// isn't its own, so one host's outage is not the internet's. Never the Chosen Target.
     pub fn standing(&self, m: &Member) -> Vec<Row> {
-        let mut out = vec![m.row.clone()];
-        if m.role.is_internet() {
-            out.extend(self.reference_hosts.iter().find_map(|h| {
-                let (addr, version): (std::net::IpAddr, _) = match m.role.family() {
-                    model::Family::V6 => (h.ip6.into(), "IPv6"),
-                    _ => (h.ip4.into(), "IPv4"),
-                };
-                let host = match addr {
-                    std::net::IpAddr::V6(a) => format!("[{a}]"),
-                    std::net::IpAddr::V4(a) => a.to_string(),
-                };
-                let url: Probe = format!("{}://{host}", m.row.url.scheme.word())
-                    .parse()
-                    .ok()?;
-                (url.target != m.row.url.target).then(|| Row {
-                    url,
-                    options: Options {
-                        label: Some(format!("{} {version}", h.name)),
-                        graph: Some(vec![]),
-                        meter: Some(vec![]),
-                        ..m.row.options.clone()
-                    },
-                })
-            }));
+        if !m.role.is_internet() {
+            return vec![m.row.clone()];
         }
-        out
+        let ours = self.reference_hosts.iter().filter(|h| {
+            let is = |a: std::net::IpAddr| self.chosen.contains(&Target::Addr(a));
+            !is(h.ip4.into()) && !is(h.ip6.into())
+        });
+        let others = ours.filter_map(|h| {
+            let (addr, version): (std::net::IpAddr, _) = match m.role.family() {
+                model::Family::V6 => (h.ip6.into(), "IPv6"),
+                _ => (h.ip4.into(), "IPv4"),
+            };
+            let host = match addr {
+                std::net::IpAddr::V6(a) => format!("[{a}]"),
+                std::net::IpAddr::V4(a) => a.to_string(),
+            };
+            let url: Probe = format!("{}://{host}", m.row.url.scheme.word())
+                .parse()
+                .ok()?;
+            Some(Row {
+                url,
+                options: Options {
+                    label: Some(format!("{} {version}", h.name)),
+                    graph: Some(vec![]),
+                    meter: Some(vec![]),
+                    ..m.row.options.clone()
+                },
+            })
+        });
+        // The member's own is out at any address of a host the target is.
+        let chosen = |t: &Target| {
+            self.chosen.contains(t)
+                || self.reference_hosts.iter().any(|h| {
+                    let both = [Target::Addr(h.ip4.into()), Target::Addr(h.ip6.into())];
+                    both.contains(t) && both.iter().any(|a| self.chosen.contains(a))
+                })
+        };
+        let own = Some(m.row.clone()).filter(|r| !chosen(&r.url.target));
+        let not_own = |r: &Row| own.is_none() || r.url.target != m.row.url.target;
+        let others: Vec<Row> = others.filter(not_own).collect();
+        own.into_iter().chain(others).take(2).collect()
     }
 
     /// The pinned adapter, or `None` to follow the default route.
@@ -756,7 +775,7 @@ impl Config {
         let bare = p.with_via(None);
         d.members
             .iter()
-            .flat_map(|m| d.standing(m).into_iter().skip(1))
+            .flat_map(|m| d.standing(m))
             .find(|r| r.url == bare)
     }
 
