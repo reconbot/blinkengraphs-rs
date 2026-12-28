@@ -523,8 +523,9 @@ mod tests {
         let d = Palette::new(Preset::Default, Shade::Dark, &Overrides::default()).style;
         assert_eq!((d.line_width, d.fill_opacity, d.glow), (1.5, 0.18, 0.0));
         let h = Palette::new(Preset::Hacker, Shade::Dark, &Overrides::default()).style;
-        assert!(h.monospace && h.glow > 0.0);
-        assert!(d.text_glow == 0.0 && h.text_glow > 0.0);
+        assert!(h.monospace && h.fill_opacity == 0.0);
+        let s = Palette::new(Preset::Synthwave84, Shade::Dark, &Overrides::default()).style;
+        assert!(s.glow > 0.0 && s.text_glow == 0.0);
         let cb = Palette::new(Preset::ColorBlind, Shade::Dark, &Overrides::default()).style;
         assert_eq!(cb.stroke(Section::Memory), Stroke::Dashed);
         assert_eq!(cb.stroke(Section::Disk), Stroke::Dotted);
