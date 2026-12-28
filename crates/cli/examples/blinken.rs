@@ -1,4 +1,4 @@
-//! The command line as the apps ship it, to try a change here: `cargo run --example blinkengraphs -- check`.
+//! The command line as the apps ship it, to try a change here: `cargo run --example blinken -- check`.
 
 use std::process::ExitCode;
 

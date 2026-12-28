@@ -1,4 +1,4 @@
-//! `blinkengraphs probe`: a live graph of each Probe's round trips, as gping draws, and the
+//! `blinken probe`: a live graph of each Probe's round trips, as gping draws, and the
 //! hops to it, as mtr lists them. Each is a Probe URL (spec `rules/probe.md`).
 
 pub mod log;
@@ -391,7 +391,7 @@ pub fn start(
                         .collect();
                     // One write per round, so a crash leaves whole lines.
                     if let Err(e) = s.file.write_all(text.as_bytes()) {
-                        eprintln!("blinkengraphs: the log stopped: {e}");
+                        eprintln!("blinken: the log stopped: {e}");
                         sink = None;
                     }
                 }

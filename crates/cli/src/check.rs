@@ -842,7 +842,7 @@ pub fn run(
         return Err(format!("{alias} is not connected"));
     }
     if let Some(why) = probe::icmp_blocked() {
-        eprintln!("blinkengraphs: {why}");
+        eprintln!("blinken: {why}");
     }
     let say = |text: &str| mode::progress(text);
     say(&format!("Measuring for about {} seconds…", LEAST.as_secs()));
