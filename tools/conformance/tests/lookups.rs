@@ -14,6 +14,59 @@ fn load(name: &str) -> Json {
     serde_json::from_str(&text).unwrap()
 }
 
+#[test]
+fn certificate_names() {
+    let folder = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../spec/vectors/certificate-names/"
+    );
+    let fetch = |path: &str, range: Option<std::ops::Range<u64>>| {
+        let file = std::fs::read(format!("{folder}{path}")).unwrap();
+        let Some(range) = range else {
+            return Some(file);
+        };
+        let end = file.len().min(range.end as usize);
+        Some(file[end.min(range.start as usize)..end].to_vec())
+    };
+    let file: Json = serde_json::from_slice(&fetch("search.json", None).unwrap()).unwrap();
+    let cases = file["cases"].as_array().unwrap();
+    assert!(!cases.is_empty());
+    for c in cases {
+        let blocks = c["blocks"].as_u64().unwrap() as usize;
+        let found = names::search(s(c, "domain"), blocks, &fetch).unwrap();
+        let day = |days: &Json| json!(Day::of(days.as_i64().unwrap() * 86_400));
+        let named = |n: &Json| {
+            let mut n = n.clone();
+            for date in ["created", "expires"] {
+                n[date] = day(&n[date]);
+            }
+            n
+        };
+        let (names, expected) = (json!(found.names), &c["expected"]);
+        assert_eq!(json!(found.more), expected["more"], "{}", c["name"]);
+        if let Some(all) = expected["names"].as_array() {
+            assert_eq!(
+                names,
+                all.iter().map(named).collect::<Json>(),
+                "{}",
+                c["name"]
+            );
+        } else {
+            assert_eq!(json!(found.names.len()), expected["count"], "{}", c["name"]);
+            assert_eq!(names[0], named(&expected["first"]), "{}", c["name"]);
+            assert_eq!(
+                json!(found.names.last()),
+                named(&expected["last"]),
+                "{}",
+                c["name"]
+            );
+        }
+    }
+    for bad in ["", "com", "a..com", "a b.com", "*.*.com"] {
+        assert_eq!(names::search(bad, 1, &fetch), None, "{bad}");
+    }
+}
+
 /// Every case of a file's list gives what it expects.
 fn list(name: &str, list: &str, f: impl Fn(&Json) -> Json) {
     let file = load(name);

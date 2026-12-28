@@ -16,6 +16,14 @@ pub struct Checks {
     pub sending_servers: Vec<Provider>,
     /// A mail server known to be up.
     pub port_25_control: String,
+    pub certificate_names: CertificateIndex,
+}
+
+/// Where the certificate index is, and how much of one of its files to read.
+#[derive(Debug, Deserialize)]
+pub struct CertificateIndex {
+    pub url: String,
+    pub blocks: usize,
 }
 
 /// A resolver anybody can use, asked what the rest of the internet sees.

@@ -35,6 +35,10 @@ impl Day {
         }
     }
 
+    pub(crate) fn since_1970(days: i64) -> Day {
+        Day(days)
+    }
+
     pub fn of(time: Time) -> Day {
         Day(time.div_euclid(DAY))
     }
