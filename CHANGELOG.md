@@ -1,5 +1,12 @@
 # Changelog
 
+## [4.1.0](https://github.com/reconbot/blinkengraphs-rs/compare/v4.0.3...v4.1.0) (2026-12-28)
+
+
+### Features
+
+* the Style carries the Theme's text glow ([#20](https://github.com/reconbot/blinkengraphs-rs/issues/20)) ([482bfdc](https://github.com/reconbot/blinkengraphs-rs/commit/482bfdc7de350d99873a893895a38d8c94519ba1))
+
 ## [4.0.3](https://github.com/reconbot/blinkengraphs-rs/compare/v4.0.2...v4.0.3) (2026-12-27)
 
 
