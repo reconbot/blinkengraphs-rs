@@ -9,6 +9,7 @@ pub mod built_with;
 pub mod certificate;
 mod checks;
 pub mod companies;
+pub mod contacts;
 #[cfg(test)]
 mod damaged;
 mod day;

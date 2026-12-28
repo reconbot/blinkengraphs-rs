@@ -9,11 +9,12 @@ use lookups::{
     built_with::{Kind, Tool},
     certificate::{self, Certificate, Fault},
     companies::{self, MailHost, Party, WebHost},
+    contacts::Contacts,
     each,
     headline::{self, Headline, Level},
     listed,
     mail::Route,
-    names::CertificateNames,
+    names::{CertificateName, CertificateNames},
     registration::{OwnerReading, Reading as Registration},
     resolvers::{Difference, Dnssec, Forward, NameServer, RegistryMismatch, Spread, SpreadOutcome},
 };
@@ -34,6 +35,8 @@ pub struct Domain {
     pub port: u16,
     pub zone: Option<Zone>,
     pub registration: Option<Registration>,
+    /// `None` too where there is no registration to have them.
+    pub contacts: Option<Contacts>,
     pub servers: Option<Vec<(String, NameServer)>>,
     pub dnssec: Option<Dnssec>,
     /// `None` inside when the domain's own servers didn't answer.
@@ -105,7 +108,8 @@ impl Domain {
                 .then(|| WebHost::new(&forward.chain, &headers, network));
             d.addresses = Some(forward.addresses);
             d.owner = owner;
-            d.registration = Some(registration.join().unwrap());
+            let (registration, contacts) = registration.join().unwrap();
+            (d.registration, d.contacts) = (Some(registration), contacts);
             d.dnssec = Some(dnssec.join().unwrap());
             d.certificate = Some(certificate.join().unwrap());
             d.page = Some(page.join().unwrap());
@@ -184,6 +188,11 @@ impl Domain {
         };
         add("zone", self.zone.as_ref().map(|z| json!(z)));
         add("registration", self.registration.as_ref().map(|r| json!(r)));
+        let contacts = self.contacts.as_ref().map(|c| match c {
+            Contacts::Read(all) => json!(all),
+            Contacts::Unanswered => unanswered(),
+        });
+        add("registration_contacts", contacts);
         if matches!(self.registration, Some(Registration::Found(_))) {
             add("registry_mismatch", Some(json!(self.mismatch())));
         }
@@ -223,7 +232,7 @@ impl Domain {
             add("records", Some(all.collect()));
         }
         let names = self.names.as_ref();
-        let names = names.map(|n| n.as_ref().map_or_else(unanswered, |n| json!(n)));
+        let names = names.map(|n| n.as_ref().map_or_else(unanswered, names_part));
         out.extend(names.map(|n| ("certificate_names".to_string(), n)));
         out
     }
@@ -238,6 +247,9 @@ impl Domain {
         }
         if let Some(reading) = &self.registration {
             registration(page, reading);
+        }
+        if let Some(found) = &self.contacts {
+            contacts(page, found);
         }
         if let Some(reading) = &self.certificate {
             certificate_card(page, reading, &self.host, self.port, false, now);
@@ -438,6 +450,14 @@ impl Domain {
     }
 }
 
+fn names_part(found: &CertificateNames) -> Json {
+    let one = |n: &CertificateName| match n.seen() {
+        Some(day) => json!({"name": n.name, "seen": day}),
+        None => json!(n),
+    };
+    json!({"names": found.names.iter().map(one).collect::<Json>(), "more": found.more})
+}
+
 fn certificate_names(page: &mut Page, found: Option<&CertificateNames>) {
     page.part("Certificate names");
     let Some(CertificateNames { names, more }) = found else {
@@ -452,7 +472,11 @@ fn certificate_names(page: &mut Page, found: Option<&CertificateNames>) {
             .into_iter()
             .find(|i| !i.is_empty());
         let by = by.map_or(String::new(), |i| format!("{i}, "));
-        page.item(&n.name, &format!("{by}until {}", n.expires));
+        let known = match n.seen() {
+            Some(day) => format!("Seen {day}"),
+            None => format!("{by}until {}", n.expires),
+        };
+        page.item(&n.name, &known);
     }
     let (count, left) = (names.len(), names.len().saturating_sub(NAMES));
     match (left, more) {
@@ -633,6 +657,30 @@ fn registration(page: &mut Page, reading: &Registration) {
     }
 }
 
+fn contacts(page: &mut Page, found: &Contacts) {
+    page.part("Contacts");
+    let all = match found {
+        Contacts::Unanswered => return page.note("The registrar didn't answer."),
+        Contacts::Read(all) if all.is_empty() => return page.note("Not public."),
+        Contacts::Read(all) => all,
+    };
+    for c in all {
+        let roles: Vec<String> = c.roles.iter().map(mode::spelled).collect();
+        let mut title = roles.join(", ");
+        title[..1].make_ascii_uppercase();
+        let details = [
+            &c.name,
+            &c.organization,
+            &c.address,
+            &c.email,
+            &c.phone,
+            &c.form,
+        ];
+        let details: Vec<&str> = details.into_iter().flatten().map(String::as_str).collect();
+        page.item(&title, &details.join("\n"));
+    }
+}
+
 /// `lenient`: reached by address or on the person's own network, where a certificate that doesn't
 /// fit is usual.
 fn certificate_card(
@@ -789,5 +837,73 @@ pub fn run(target: &Chosen) -> Outcome {
         level: headline.level,
         record: mode::record("domain", Some(target), Some(&headline), parts),
         text: page.text(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use lookups::contacts::{Contact, Role};
+
+    fn printed(found: &Domain) -> String {
+        let mut page = Page::new(false);
+        found.page(&mut page, 0);
+        page.text()
+    }
+
+    fn found() -> Domain {
+        Domain {
+            zone: Some(Zone::Zone {
+                zone: "example.com".into(),
+            }),
+            ..Domain::default()
+        }
+    }
+
+    #[test]
+    fn a_registrar_that_didnt_answer_isnt_no_contacts() {
+        let with = |contacts| Domain {
+            contacts: Some(contacts),
+            ..found()
+        };
+        let one = Contact {
+            roles: vec![Role::Registrant, Role::Technical],
+            name: Some("A Person".into()),
+            phone: Some("+1.2025550100".into()),
+            ..Contact::default()
+        };
+        let public = printed(&with(Contacts::Read(vec![one])));
+        let expected = "Contacts\n  Registrant, technical\n    A Person\n    +1.2025550100\n";
+        assert!(public.contains(expected), "{public}");
+        assert!(printed(&with(Contacts::Read(vec![]))).contains("Not public."));
+        let silent = with(Contacts::Unanswered);
+        assert!(printed(&silent).contains("The registrar didn't answer."));
+        assert_eq!(
+            silent.parts(0)["registration_contacts"]["reading"],
+            "unanswered"
+        );
+    }
+
+    #[test]
+    fn a_name_without_its_certificate_is_seen_and_never_expires() {
+        let day = |text| lookups::whois::date(text).unwrap();
+        let name = CertificateName {
+            name: "new.example.com".into(),
+            organization: String::new(),
+            issuer: String::new(),
+            created: day("1970-01-01"),
+            expires: day("2026-04-17"),
+        };
+        let names = CertificateNames {
+            names: vec![name],
+            more: false,
+        };
+        let d = Domain {
+            names: Some(Some(names)),
+            ..found()
+        };
+        assert!(printed(&d).contains("  new.example.com\n    Seen 2026-04-17\n"));
+        let expected = json!([{"name": "new.example.com", "seen": "2026-04-17"}]);
+        assert_eq!(d.parts(0)["certificate_names"]["names"], expected);
     }
 }

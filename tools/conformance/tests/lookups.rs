@@ -16,10 +16,13 @@ fn load(name: &str) -> Json {
 
 #[test]
 fn certificate_names() {
-    let folder = concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../../spec/vectors/certificate-names/"
-    );
+    searches("certificate-names");
+    searches("certificate-names-seen");
+}
+
+fn searches(folder: &str) {
+    let vectors = concat!(env!("CARGO_MANIFEST_DIR"), "/../../spec/vectors");
+    let folder = format!("{vectors}/{folder}/");
     let fetch = |path: &str, range: Option<std::ops::Range<u64>>| {
         let file = std::fs::read(format!("{folder}{path}")).unwrap();
         let Some(range) = range else {
@@ -491,6 +494,15 @@ fn registration() {
     });
     cases("registration-whois", |c| {
         json!(whois::read(s(c, "reply"), s(c, "domain")))
+    });
+    list("registration-contacts", "rdap", |c| {
+        json!(contacts::rdap(&c["rdap"]))
+    });
+    list("registration-contacts", "registrar", |c| {
+        json!(contacts::registrar(&c["rdap"]))
+    });
+    list("registration-contacts", "whois", |c| {
+        json!(contacts::whois(s(c, "reply")))
     });
     list("registration-whois", "dates", |c| {
         json!(whois::date(s(c, "text")))

@@ -3,8 +3,7 @@ use serde::Serialize;
 use serde_json::Value as Json;
 use std::{collections::HashMap, net::IpAddr};
 
-/// Who registered a domain, and until when. The registrant's own details are left out: most are
-/// redacted, and the rest are a person's.
+/// Where a domain is registered, and until when. Who by is in [`crate::contacts`].
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
 pub struct Registration {
     pub registrar: Option<String>,

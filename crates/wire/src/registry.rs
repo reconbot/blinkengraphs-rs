@@ -3,6 +3,7 @@
 use crate::{ms, tcp, web::Get};
 use lookups::{
     Checks,
+    contacts::{self, Contacts},
     registration::{NetworkOwner, OwnerReading, Reading, Registration, Registries},
     whois,
 };
@@ -52,10 +53,11 @@ pub fn owner(address: &str) -> OwnerReading {
 }
 
 /// A zone can sit below the name that was registered, so a name the registry doesn't know is
-/// tried without its first label.
-pub fn registration(zone: &str) -> Reading {
+/// tried without its first label. The contacts are `None` where there is no registration to have
+/// them.
+pub fn registration(zone: &str) -> (Reading, Option<Contacts>) {
     let Some(list) = registries("dns") else {
-        return Reading::Unanswered;
+        return (Reading::Unanswered, None);
     };
     for name in registrable(zone) {
         let Some(url) = list.domain(name) else {
@@ -63,13 +65,28 @@ pub fn registration(zone: &str) -> Reading {
         };
         match get(&url) {
             Some((200, json)) => {
-                return Registration::rdap(&json).map_or(Reading::Unanswered, Reading::Found);
+                return match Registration::rdap(&json) {
+                    Some(found) => (Reading::Found(found), Some(by_rdap(&json))),
+                    None => (Reading::Unanswered, None),
+                };
             }
             Some((404, _)) => {}
-            _ => return Reading::Unanswered,
+            _ => return (Reading::Unanswered, None),
         }
     }
-    Reading::Missing
+    (Reading::Missing, None)
+}
+
+/// The registries of .com and .net hold no contacts, and name the registrar that does.
+fn by_rdap(json: &Json) -> Contacts {
+    let own = contacts::rdap(json);
+    match contacts::registrar(json) {
+        Some(url) if own.is_empty() => match get(url) {
+            Some((200, json)) if json.is_object() => Contacts::Read(contacts::rdap(&json)),
+            _ => Contacts::Unanswered,
+        },
+        _ => Contacts::Read(own),
+    }
 }
 
 /// A name and each above it, down to two labels.
@@ -77,26 +94,30 @@ fn registrable(name: &str) -> impl Iterator<Item = &str> {
     std::iter::successors(Some(name), |n| Some(n.split_once('.')?.1)).filter(|n| n.contains('.'))
 }
 
-fn by_whois(name: &str) -> Reading {
+fn by_whois(name: &str) -> (Reading, Option<Contacts>) {
     let Some((_, tld)) = name.rsplit_once('.') else {
-        return Reading::Missing;
+        return (Reading::Missing, None);
     };
     // IANA is asked about the TLD alone, never the domain.
     let server = match ask(tld, "whois.iana.org").map(|reply| whois::Server::read(&reply)) {
         Some(whois::Server::At { host }) => host,
-        Some(whois::Server::None) => return Reading::NotOffered,
-        Some(whois::Server::Unanswered) | None => return Reading::Unanswered,
+        Some(whois::Server::None) => return (Reading::NotOffered, None),
+        Some(whois::Server::Unanswered) | None => return (Reading::Unanswered, None),
     };
     for name in registrable(name) {
         let Some(reply) = ask(name, &server) else {
-            return Reading::Unanswered;
+            return (Reading::Unanswered, None);
         };
         match whois::read(&reply, name) {
             Reading::Missing => {}
-            reading => return reading,
+            Reading::Found(found) => {
+                let contacts = Contacts::Read(contacts::whois(&reply));
+                return (Reading::Found(found), Some(contacts));
+            }
+            reading => return (reading, None),
         }
     }
-    Reading::Missing
+    (Reading::Missing, None)
 }
 
 fn ask(name: &str, server: &str) -> Option<String> {
