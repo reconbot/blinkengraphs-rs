@@ -34,10 +34,11 @@ pub mod text;
 pub mod web;
 mod web_page;
 pub mod whois;
+mod x509;
 
 pub use checks::Checks;
 pub use day::{Day, Time};
-pub use der::{Algorithm, Signed};
+pub use der::Signed;
 pub use dns::{Answer, Ask, Exchange, Question, Record, RecordType, Reply, Value, Zone, host_name};
 pub use text::{listed, printable, tidy};
 

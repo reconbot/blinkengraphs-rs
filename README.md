@@ -18,6 +18,7 @@ This repository is for developers. It implements the [spec](https://github.com/r
 | `collect`, `netdev` | CPU, memory, disk and network counters; Linux interfaces and routes |
 | `target` | The Chosen Target: reading one, the Probes it takes, and its fault beside the Verdict |
 | `lookups` | What a target's DNS, registration, mail records, services and website mean |
+| `wire` | The connections those lookups make, and the speed test |
 | `engine` | Measures, keeps History and reaches the Verdict |
 | `meters`, `render` | What each Meter and `status` show, and Meters drawn to pixels |
 | `ipc` | What the Windows command line and tray say to each other, and the Status both platforms print |

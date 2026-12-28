@@ -119,35 +119,10 @@ pub(crate) fn oid(arcs: &[u32]) -> Vec<u8> {
 /// A signature, and exactly the bytes it covers.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Signed<'a> {
-    pub algorithm: Algorithm,
+    /// What an AlgorithmIdentifier holds: the identifier, and its parameters where it has any.
+    pub algorithm: &'a [u8],
     pub body: &'a [u8],
     pub signature: &'a [u8],
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Algorithm {
-    Rsa256,
-    Rsa384,
-    Rsa512,
-    Ecdsa256,
-    Ecdsa384,
-    Ecdsa512,
-}
-
-impl Algorithm {
-    fn of(id: &Der) -> Option<Algorithm> {
-        use Algorithm::*;
-        [
-            (Rsa256, &[1, 2, 840, 113_549, 1, 1, 11][..]),
-            (Rsa384, &[1, 2, 840, 113_549, 1, 1, 12]),
-            (Rsa512, &[1, 2, 840, 113_549, 1, 1, 13]),
-            (Ecdsa256, &[1, 2, 840, 10_045, 4, 3, 2]),
-            (Ecdsa384, &[1, 2, 840, 10_045, 4, 3, 3]),
-            (Ecdsa512, &[1, 2, 840, 10_045, 4, 3, 4]),
-        ]
-        .into_iter()
-        .find_map(|(a, arcs)| id.is_oid(&oid(arcs)).then_some(a))
-    }
 }
 
 impl<'a> Signed<'a> {
@@ -160,7 +135,7 @@ impl<'a> Signed<'a> {
             return None;
         }
         Some(Signed {
-            algorithm: Algorithm::of(algorithm.children().first()?)?,
+            algorithm: algorithm.content,
             body: body.whole,
             signature: &signature.content[1..],
         })

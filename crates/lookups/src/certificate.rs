@@ -1,4 +1,10 @@
-use crate::{Day, Time, day::DAY, tidy};
+use crate::{
+    Day, Time,
+    day::DAY,
+    der::BITS,
+    tidy,
+    x509::{X509, named},
+};
 use serde::Serialize;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -46,7 +52,46 @@ pub struct Judged {
     pub expires: Day,
 }
 
+/// The key a certificate vouches for: its algorithm, as [`crate::Signed`] writes one, and itself.
+pub fn key(der: &[u8]) -> Option<(&[u8], &[u8])> {
+    let [algorithm, key] = X509::new(der)?.key.children()[..] else {
+        return None;
+    };
+    // A bit string leads with how many bits of its last byte are unused.
+    let key = key.content.strip_prefix(&[0]).filter(|_| key.tag == BITS)?;
+    Some((algorithm.content, key))
+}
+
+/// Where the certificate of a certificate's issuer can be had, for a server that forgot to send it
+/// (RFC 5280 section 4.2.2.1).
+pub fn issuer_address(der: &[u8]) -> Option<String> {
+    let found = X509::new(der)?.extension(&[1, 3, 6, 1, 5, 5, 7, 1, 1])?;
+    let ca_issuers = crate::der::oid(&[1, 3, 6, 1, 5, 5, 7, 48, 2]);
+    let mut all = found.children().into_iter().map(|a| a.children());
+    all.find_map(|a| match a[..] {
+        [method, address] if method.is_oid(&ca_issuers) && address.tag == 0x86 => {
+            Some(address.text())
+        }
+        _ => None,
+    })
+}
+
 impl Certificate {
+    /// `chain`: as the server sent it, its own first. `None` when that can't be read.
+    pub fn read(chain: &[&[u8]], host: &str, trusted: bool, named: bool) -> Option<Certificate> {
+        let own = X509::new(chain.first()?)?;
+        Some(Certificate {
+            subject: summary(&own).unwrap_or_else(|| host.into()),
+            issuer: (chain.get(1))
+                .and_then(|c| X509::new(c))
+                .and_then(|c| summary(&c)),
+            starts: own.starts,
+            expires: own.expires,
+            trusted,
+            named,
+        })
+    }
+
     pub fn fault(&self, now: Time) -> Option<Fault> {
         if now > self.expires {
             Some(Fault::Expired)
@@ -79,4 +124,9 @@ impl Certificate {
             expires: Day::of(self.expires),
         }
     }
+}
+
+/// What to call it: its common name, or else the organization's.
+fn summary(c: &X509) -> Option<String> {
+    named(&c.subject, &[2, 5, 4, 3]).or_else(|| named(&c.subject, &[2, 5, 4, 10]))
 }

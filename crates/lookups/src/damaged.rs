@@ -90,6 +90,11 @@ fn certificates_and_lists() {
     each_damaged(20_000, &whole, |m| {
         mark::MarkCertificate::new(m);
     });
+    each_damaged(20_000, &whole, |m| {
+        certificate::key(m);
+        certificate::issuer_address(m);
+        certificate::Certificate::read(&[m, m], "a.test", true, true);
+    });
     let whole = fixture("bimi/root.crl");
     assert!(mark::RevocationList::new(&whole).is_some());
     each_damaged(20_000, &whole, |m| {
