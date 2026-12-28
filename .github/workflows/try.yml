@@ -1,0 +1,20 @@
+name: try
+on:
+  push:
+    branches: [reconbot-claude-/project-thread-4y9svp]
+permissions:
+  contents: read
+jobs:
+  try:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          submodules: true
+      - run: cargo build -p cli --example blinkengraphs
+      - run: |
+          b=target/debug/examples/blinkengraphs
+          netstat -rn | head -40; cat /etc/resolv.conf
+          for c in "ping gateway --count 3 --plain" "ping 1.1.1.1 --count 3 --plain" "trace 1.1.1.1 --count 2 --plain" "trace github.com:443 --count 2 --plain" "check github.com" "domain github.com" "email zoom.us" "services 127.0.0.1" "speed"; do
+            echo "::group::$c"; $b $c; echo "exit $?"; echo "::endgroup::"
+          done
