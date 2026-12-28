@@ -147,7 +147,7 @@ pub fn populate(h: &mut history::History, s: &Scenario, now: u64) {
 
         let rtt = s.rtt[i].map(|v| v * RTT_SCALE_MS);
         let jitter = |base: f32, r: &mut Lcg| base + r.next() * 3.0;
-        // The default Diagnostics members (spec `defaults.json`).
+        // The default Diagnostics members, and the second Reference Host (spec `defaults.json`).
         let results = [
             (url("icmp://gateway"), Some(jitter(1.5, &mut r))),
             (url("icmp://1.1.1.1"), rtt),
@@ -156,6 +156,13 @@ pub fn populate(h: &mut history::History, s: &Scenario, now: u64) {
             (
                 url("https://[2606:4700:4700::1111]/"),
                 rtt.map(|v| v * 3.0 + 6.0),
+            ),
+            (url("icmp://8.8.8.8"), rtt.map(|v| v + 1.5)),
+            (url("icmp://[2001:4860:4860::8888]"), rtt.map(|v| v + 3.0)),
+            (url("https://8.8.8.8/"), rtt.map(|v| v * 3.0 + 8.0)),
+            (
+                url("https://[2001:4860:4860::8888]/"),
+                rtt.map(|v| v * 3.0 + 10.0),
             ),
             (url("trace://1.1.1.1"), rtt),
             (url("trace://[2606:4700:4700::1111]"), rtt.map(|v| v + 2.5)),
