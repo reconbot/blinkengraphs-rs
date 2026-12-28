@@ -26,6 +26,13 @@ pub struct CertificateName {
     pub expires: Day,
 }
 
+impl CertificateName {
+    /// The day it was seen, where that is all that is known of it: its certificate wasn't read.
+    pub fn seen(&self) -> Option<Day> {
+        (self.created == Day::since_1970(0)).then_some(self.expires)
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct CertificateNames {
     /// In the order of their labels from the right, so a name comes before those under it.

@@ -39,10 +39,14 @@ fn fixture(name: &str) -> Vec<u8> {
     std::fs::read(format!("{vectors}{name}")).unwrap()
 }
 
-/// The longest of a file's cases, which has the most in it.
 fn longest(file: &str, key: &str) -> Vec<u8> {
+    longest_of(file, "cases", key)
+}
+
+/// The longest in one of a file's lists, which has the most in it.
+fn longest_of(file: &str, list: &str, key: &str) -> Vec<u8> {
     let file: serde_json::Value = serde_json::from_slice(&fixture(file)).unwrap();
-    let cases = file["cases"].as_array().unwrap().iter();
+    let cases = file[list].as_array().unwrap().iter();
     let texts = cases.filter_map(|c| match &c[key] {
         serde_json::Value::String(s) => Some(s.clone().into_bytes()),
         serde_json::Value::Null => None,
@@ -122,6 +126,16 @@ fn replies_in_text() {
     let whois = longest("registration-whois.json", "reply");
     each_damaged(5_000, &whois, |m| {
         whois::read(&String::from_utf8_lossy(m), "a.test");
+    });
+    let whois = longest_of("registration-contacts.json", "whois", "reply");
+    each_damaged(5_000, &whois, |m| {
+        contacts::whois(&String::from_utf8_lossy(m));
+    });
+    let rdap = longest_of("registration-contacts.json", "rdap", "rdap");
+    each_damaged(20_000, &rdap, |m| {
+        if let Ok(json) = serde_json::from_slice(m) {
+            contacts::rdap(&json);
+        }
     });
     let reply = longest("web-reply.json", "text");
     each_damaged(20_000, &reply, |m| {
