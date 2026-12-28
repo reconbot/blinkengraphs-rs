@@ -6,6 +6,10 @@ use std::sync::LazyLock;
 pub struct Checks {
     pub resolvers: Vec<Resolver>,
     pub limits: Limits,
+    /// When a registration's end starts to matter: ICANN has registrars remind the owner about a
+    /// month before.
+    pub registration_ends_soon_days: i64,
+    pub certificate_ends_soon: EndsSoon,
     /// What common mail services name their DKIM keys.
     pub dkim_selectors: Vec<String>,
     pub sending_servers: Vec<Provider>,
@@ -20,6 +24,13 @@ pub struct Resolver {
     pub address: String,
 }
 
+/// The lesser of a number of days and a part of the certificate's life.
+#[derive(Debug, Deserialize)]
+pub struct EndsSoon {
+    pub days: i64,
+    pub life: f64,
+}
+
 #[derive(Debug, Deserialize)]
 pub struct Limits {
     /// Of a domain's servers. Each is a connection of its own, and one DNS reply can name
@@ -27,6 +38,10 @@ pub struct Limits {
     pub servers: usize,
     pub published_sending_servers: usize,
     pub alias_chain: usize,
+    pub status: usize,
+    /// The most a web reply's headers and its chunks' own lines may take.
+    pub http_overhead_bytes: usize,
+    pub recog_text: usize,
     pub spf_names: usize,
     pub spf_senders_per_record: usize,
     pub spf_addresses_per_host: usize,

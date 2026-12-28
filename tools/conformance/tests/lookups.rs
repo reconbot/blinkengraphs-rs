@@ -387,3 +387,265 @@ fn name_servers() {
         json!(Dnssec::read(s(c, "zone"), &exchange))
     });
 }
+
+fn date(v: &Json) -> Option<Day> {
+    v.as_str().map(|t| Day::read(t).unwrap())
+}
+
+fn certificate(c: &Json) -> certificate::Reading {
+    let v = &c["certificate"];
+    if v.is_null() {
+        return certificate::Reading::None;
+    }
+    certificate::Reading::Found(certificate::Certificate {
+        subject: s(v, "subject").into(),
+        issuer: v["issuer"].as_str().map(str::to_string),
+        starts: date(&v["starts"]).unwrap().time(),
+        expires: date(&v["expires"]).unwrap().time(),
+        trusted: v["trusted"].as_bool().unwrap(),
+        named: v["named"].as_bool().unwrap(),
+    })
+}
+
+#[test]
+fn registration() {
+    use registration::{NetworkOwner, Registration, Registries, provider};
+    cases("registry-server", |c| {
+        let list = Registries::read(&c["list"]).unwrap();
+        let ask = |a: &String| match s(c, "kind") {
+            "domain" => list.domain(a),
+            "ip" => list.address(a),
+            _ => list.number(a),
+        };
+        json!(strings(&c["ask"]).iter().map(ask).collect::<Vec<_>>())
+    });
+    cases("registration-rdap", |c| {
+        json!(Registration::rdap(&c["rdap"]))
+    });
+    cases("network-owner", |c| json!(NetworkOwner::rdap(&c["rdap"])));
+    cases("internet-provider", |c| {
+        let known = provider::known(s(c, "asn")).map(str::to_string);
+        json!(known.or_else(|| provider::name(&c["rdap"])))
+    });
+    cases("registration-whois", |c| {
+        json!(whois::read(s(c, "reply"), s(c, "domain")))
+    });
+    list("registration-whois", "dates", |c| {
+        json!(whois::date(s(c, "text")))
+    });
+    list("registration-whois", "servers", |c| {
+        json!(whois::Server::read(s(c, "reply")))
+    });
+    list("registration-whois", "queries", |c| {
+        json!(whois::query(s(c, "domain"), s(c, "server")))
+    });
+}
+
+#[test]
+fn who_runs_it() {
+    use companies::{MailHost, WebHost};
+    cases("web-host", |c| {
+        let headers = serde_json::from_value(c["headers"].clone()).unwrap();
+        json!(WebHost::new(
+            &strings(&c["chain"]),
+            &headers,
+            c["owner"].as_str()
+        ))
+    });
+    cases("dns-host", |c| {
+        json!(companies::dns_host(&strings(&c["servers"]), s(c, "zone")))
+    });
+    cases("mail-host", |c| {
+        json!(MailHost::new(
+            &strings(&c["servers"]),
+            s(c, "zone"),
+            c["spf"].as_str(),
+            c["autodiscover"].as_str()
+        ))
+    });
+    cases("verified", |c| {
+        json!(companies::verified(&strings(&c["texts"])))
+    });
+}
+
+#[test]
+fn certificates_and_headlines() {
+    use registration::{NetworkOwner, OwnerReading, Reading, Registration};
+    use resolvers::{Dnssec, NameServer};
+    let now = |c: &Json| date(&c["today"]).unwrap().time();
+    cases("certificate", |c| {
+        let certificate::Reading::Found(x) = certificate(c) else {
+            panic!("no certificate")
+        };
+        json!({"fault": x.fault(now(c)), "ends_soon": x.ends_soon(now(c))})
+    });
+    cases("domain-headline", |c| {
+        let r = &c["registration"];
+        let registration = match s(r, "reading") {
+            "found" => Reading::Found(Registration {
+                expires: date(&r["expires"]),
+                name_servers: r["name_servers"]
+                    .as_array()
+                    .map_or(vec![], |_| strings(&r["name_servers"])),
+                ..Default::default()
+            }),
+            _ => Reading::NotOffered,
+        };
+        let server = |v: &Json| {
+            let outcome = match s(v, "outcome") {
+                "answered" => NameServer::Answered,
+                _ => NameServer::Silent,
+            };
+            (s(v, "host").to_string(), outcome)
+        };
+        let servers: Vec<_> = c["servers"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(server)
+            .collect();
+        let domain = headline::Domain {
+            zone: s(c, "zone"),
+            host: s(c, "host"),
+            registration: &registration,
+            servers: &servers,
+            certificate: &certificate(c),
+            dnssec: match s(c, "dnssec") {
+                "signed" => Dnssec::Signed,
+                "unsigned" => Dnssec::Unsigned,
+                "incomplete" => Dnssec::Incomplete,
+                "broken" => Dnssec::Broken,
+                other => panic!("{other}"),
+            },
+        };
+        json!(domain.headline(now(c)))
+    });
+    cases("address-headline", |c| {
+        let owner = match s(&c["owner"], "reading") {
+            "found" => OwnerReading::Found(
+                NetworkOwner::rdap(&json!({
+                    "objectClassName": "ip network", "name": c["owner"]["name"],
+                    "startAddress": "192.0.2.0", "endAddress": "192.0.2.255",
+                }))
+                .unwrap(),
+            ),
+            "unlisted" => OwnerReading::Unlisted,
+            _ => OwnerReading::Unanswered,
+        };
+        let certificate = certificate(c);
+        json!(headline::address(
+            s(c, "address"),
+            &owner,
+            &certificate,
+            now(c)
+        ))
+    });
+}
+
+fn bytes(c: &Json) -> Vec<u8> {
+    let Some(hex) = c["hex"].as_str() else {
+        return s(c, "text").as_bytes().to_vec();
+    };
+    let byte = |i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap();
+    (0..hex.len()).step_by(2).map(byte).collect()
+}
+
+fn port(c: &Json) -> service::Port {
+    let port = c["port"].as_u64().unwrap() as u16;
+    let mut ports = service::Port::list(Some(port)).into_iter();
+    ports.find(|p| p.port == port).unwrap()
+}
+
+#[test]
+fn services() {
+    use service::{Port, Service};
+    use sweep::{PortReading, Sweep};
+    cases("services", |c| json!(Service::read(&port(c), &bytes(c))));
+    list("services", "wants_tls", |c| {
+        json!(service::wants_tls(&bytes(c)))
+    });
+    list("services", "openings", |c| {
+        let opening = port(c).opening(s(c, "host"));
+        json!(opening.map(|b| String::from_utf8(b).unwrap()))
+    });
+    list("services", "lists", |c| {
+        let typed = c["typed"].as_u64().map(|p| p as u16);
+        json!(Port::list(typed).iter().map(|p| p.port).collect::<Vec<_>>())
+    });
+    cases("service-sweep", |c| {
+        let read = |r: &Json| match r.as_str() {
+            None => PortReading::Open(Service::read(&port(r), &bytes(r))),
+            Some("closed") => PortReading::Closed,
+            Some("silent") => PortReading::Silent,
+            Some("denied") => PortReading::Denied,
+            Some("no-address") => PortReading::NoAddress,
+            Some(other) => panic!("{other}"),
+        };
+        let readings = c["readings"].as_array().unwrap().iter();
+        let sweep = Sweep {
+            readings: (1..).zip(readings).map(|(i, r)| (i, read(r))).collect(),
+            total: c["total"].as_u64().unwrap() as usize,
+        };
+        let ios = "Allow it in Settings, Privacy & Security, Local Network.";
+        json!(sweep.headline("example.com", ios))
+    });
+}
+
+/// Recog's own examples, through this engine.
+#[test]
+fn recog_names_its_own_examples() {
+    use recog::{Family, Match};
+    let path = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../spec/lookups/recog/examples.json"
+    );
+    let all: HashMap<Family, Vec<Json>> =
+        serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+    assert_eq!(all.len(), 11);
+    for (family, examples) in all {
+        for e in examples {
+            let found = Match::find(family, s(&e, "text"))
+                .unwrap_or_else(|| panic!("{family:?} {}: {}", e["index"], e["text"]));
+            // An earlier, broader pattern may take an example; its values count only from its own.
+            if e["index"] != found.index {
+                continue;
+            }
+            for (name, value) in e["expected"].as_object().unwrap() {
+                let got = found.values.get(name).map(String::as_str);
+                assert_eq!(got, value.as_str(), "{family:?} {name}: {}", e["text"]);
+            }
+        }
+    }
+}
+
+#[test]
+fn web_replies() {
+    use web::WebReply;
+    cases("web-reply", |c| {
+        let limit = c["limit"].as_u64().unwrap_or(1000) as usize;
+        let new = || WebReply::new(limit, c["head"].as_bool().unwrap_or(false));
+        let (mut whole, mut slow) = (new(), new());
+        let text = s(c, "text").as_bytes();
+        let closed = c["closed"].as_bool().unwrap_or(false);
+        let read = || {
+            whole.append(text)?;
+            for b in text {
+                slow.append(&[*b])?;
+            }
+            if closed {
+                whole.close()?;
+                slow.close()?;
+            }
+            Ok::<_, web::Malformed>(())
+        };
+        if { read }().is_err() {
+            return Json::Null;
+        }
+        assert_eq!(whole.body, slow.body);
+        json!({
+            "status": whole.status, "headers": whole.headers, "cookies": whole.cookies,
+            "body": String::from_utf8_lossy(&whole.body), "complete": whole.is_complete,
+            "cut": whole.is_cut,
+        })
+    });
+}
