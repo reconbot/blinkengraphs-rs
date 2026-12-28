@@ -1,6 +1,6 @@
 use crate::{ms, tcp};
 use lookups::{
-    Answer, Checks, Question, RecordType, Reply,
+    Answer, Checks, Question, RecordType, Reply, Value,
     dns::whole::{self, SharedAsk, SharedExchange},
     resolvers::NameServer,
 };
@@ -110,6 +110,30 @@ fn id() -> u16 {
     RandomState::new().hash_one(0) as u16
 }
 
+/// The name an address gives itself.
+pub fn reverse(address: IpAddr) -> Option<String> {
+    let answer = ask(&reverse_name(address), RecordType::Ptr);
+    answer.records().iter().find_map(|r| match &r.value {
+        Value::Host(h) if r.kind == RecordType::Ptr && !h.is_empty() => Some(h.clone()),
+        _ => None,
+    })
+}
+
+/// RFC 1035 section 3.5, RFC 3596 section 2.5.
+fn reverse_name(address: IpAddr) -> String {
+    match address {
+        IpAddr::V4(a) => {
+            let [a, b, c, d] = a.octets();
+            format!("{d}.{c}.{b}.{a}.in-addr.arpa")
+        }
+        IpAddr::V6(a) => {
+            let nibbles = a.octets().into_iter().rev();
+            let nibbles = nibbles.map(|b| format!("{:x}.{:x}.", b & 15, b >> 4));
+            nibbles.collect::<String>() + "ip6.arpa"
+        }
+    }
+}
+
 /// What one of a zone's name servers says of it.
 pub fn name_server(host: &str, zone: &str) -> NameServer {
     let time = ms(Checks::get().timeouts_ms.name_server);
@@ -166,6 +190,15 @@ mod tests {
         let ends = Instant::now() + Duration::from_secs(2);
         let read = resolve(&question, to.ip(), to.port(), ends);
         assert_eq!(answer(read, RecordType::Txt).texts(), ["whole"]);
+    }
+
+    #[test]
+    fn an_address_backwards() {
+        let v4 = reverse_name("192.0.2.10".parse().unwrap());
+        assert_eq!(v4, "10.2.0.192.in-addr.arpa");
+        let v6 = reverse_name("2001:db8::1".parse().unwrap());
+        assert!(v6.starts_with("1.0.0.0.") && v6.ends_with(".8.b.d.0.1.0.0.2.ip6.arpa"));
+        assert_eq!(v6.len(), 64 + "ip6.arpa".len());
     }
 
     #[test]

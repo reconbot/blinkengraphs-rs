@@ -1,12 +1,25 @@
-//! The commands every platform's `blinkengraphs` has. Each program parses its own words first,
-//! such as `start` on Windows, then gives the rest to [`Cmd::parse`]; `status`, `watch`, `set`
-//! and `get` run in the program, because only it knows who measures.
+//! The command line (spec `rules/cli.md`). [`run`] is all of it: a program's `main` hands it the
+//! words it was given. [`Cmd`], `data` and `text` are the older commands, which ask a desktop app;
+//! blinkengraphs-win runs them until it moves to [`run`].
 
 pub mod args;
+mod check;
 pub mod data;
+mod domain;
+mod email;
+mod live;
+mod mode;
+mod page;
 pub mod probing;
+mod run;
+mod services;
+mod speed;
 mod text;
 
+#[cfg(test)]
+mod vectors;
+
+pub use run::run;
 pub use text::{config_file, render, settings_text, status_json};
 
 use std::time::Duration;
