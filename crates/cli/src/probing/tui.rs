@@ -528,8 +528,10 @@ mod tests {
                         addr: Some("1.1.1.1".parse().unwrap()),
                         rtt_ms: (t != 4).then_some(10.0 + t as f32),
                         path: Some(vec![
+                            // A documentation address (RFC 5737): a network may name 192.168.1.1
+                            // in reverse DNS, and the row would show that name.
                             Some(HopAnswer::new(
-                                "192.168.1.1".parse().unwrap(),
+                                "192.0.2.1".parse().unwrap(),
                                 Some(1.0),
                                 false,
                             )),
@@ -575,7 +577,7 @@ mod tests {
         assert!(s.contains("Round trip"), "{s}");
         assert!(s.contains("1.1.1.1 14.6 ms 10% lost"), "{s}");
         assert!(s.contains("Loss%"), "{s}");
-        assert!(s.contains("1. 192.168.1.1"), "{s}");
+        assert!(s.contains("1. 192.0.2.1"), "{s}");
         assert!(s.contains("a add"), "{s}");
     }
 
