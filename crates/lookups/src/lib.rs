@@ -4,15 +4,22 @@
 //! What serializes does so in the shape the spec's vectors give it, which is also the shape of
 //! the command line's `--json` parts (spec `rules/cli.md`, Records).
 
+pub mod bimi;
+pub mod built_with;
 pub mod certificate;
 mod checks;
 pub mod companies;
+#[cfg(test)]
+mod damaged;
 mod day;
+mod der;
 pub mod dkim;
 pub mod dmarc;
 pub mod dns;
 pub mod headline;
+pub mod logo;
 pub mod mail;
+pub mod mark;
 pub mod policy;
 pub mod recog;
 pub mod registration;
@@ -25,10 +32,12 @@ pub mod sweep;
 pub mod term;
 pub mod text;
 pub mod web;
+mod web_page;
 pub mod whois;
 
 pub use checks::Checks;
 pub use day::{Day, Time};
+pub use der::{Algorithm, Signed};
 pub use dns::{Answer, Ask, Exchange, Question, Record, RecordType, Reply, Value, Zone, host_name};
 pub use text::{listed, printable, tidy};
 

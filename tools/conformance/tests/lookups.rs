@@ -263,16 +263,21 @@ fn dmarc_and_dkim() {
     });
 }
 
+/// Why a file couldn't be fetched, where a case says so.
+fn failure(file: &Json) -> Option<policy::Failure> {
+    match (file["status"].as_u64(), file["failed"].as_str()) {
+        (Some(n), _) => Some(policy::Failure::Status(n as u16)),
+        (_, Some("bad-certificate")) => Some(policy::Failure::BadCertificate),
+        (_, Some(_)) => Some(policy::Failure::Unreachable),
+        _ => None,
+    }
+}
+
 #[test]
 fn policies() {
     cases("mta-sts", |c| {
         let f = &c["file"];
-        let file = match (f["status"].as_u64(), f["failed"].as_str()) {
-            (Some(n), _) => Err(policy::Failure::Status(n as u16)),
-            (_, Some("bad-certificate")) => Err(policy::Failure::BadCertificate),
-            (_, Some(_)) => Err(policy::Failure::Unreachable),
-            _ => Ok(s(f, "text").to_string()),
-        };
+        let file = failure(f).map_or_else(|| Ok(s(f, "text").to_string()), Err);
         let mail = strings(&c["mail"]);
         json!(policy::read(s(c, "domain"), &mail, &asker(c), |_| file))
     });
@@ -309,6 +314,17 @@ fn mail_servers() {
     });
 }
 
+fn sending_reading(outcome: &str, server: sending::Server) -> sending::Reading {
+    use sending::Reading;
+    match outcome {
+        "secure" => Reading::Secure { server },
+        "bad-certificate" => Reading::BadCertificate { server },
+        "no-tls" => Reading::NoTls { server },
+        "silent" => Reading::Silent { server },
+        _ => panic!("{outcome}"),
+    }
+}
+
 #[test]
 fn sending_servers() {
     use sending::{Reading, Server};
@@ -327,14 +343,7 @@ fn sending_servers() {
         json!(Reading::first_of(&candidates, |a| {
             let t = tried.iter().find(|t| server(t) == *a).unwrap();
             let server = a.clone();
-            match s(t, "outcome") {
-                "secure" => Reading::Secure { server },
-                "bad-certificate" => Reading::BadCertificate { server },
-                "no-tls" => Reading::NoTls { server },
-                "silent" => Reading::Silent { server },
-                "not-found" => Reading::NotFound,
-                _ => Reading::None,
-            }
+            sending_reading(s(t, "outcome"), server)
         }))
     });
 }
@@ -647,5 +656,123 @@ fn web_replies() {
             "body": String::from_utf8_lossy(&whole.body), "complete": whole.is_complete,
             "cut": whole.is_cut,
         })
+    });
+}
+
+fn fixture(name: &str) -> Vec<u8> {
+    let root = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../spec/vectors/lookups/bimi/"
+    );
+    std::fs::read(format!("{root}{name}")).unwrap_or_else(|e| panic!("{name}: {e}"))
+}
+
+/// What a case's logo, certificate and lists give, and whether the signatures hold.
+struct Case<'a>(&'a Json);
+
+impl bimi::Tools for Case<'_> {
+    fn fetch(&self, url: &str) -> Result<Vec<u8>, policy::Failure> {
+        let certificate = url.ends_with(".pem");
+        let file = &self.0[if certificate { "certificate" } else { "logo" }];
+        if file.is_null() {
+            return Err(policy::Failure::Unreachable);
+        }
+        match (failure(file), file["file"].as_str()) {
+            (Some(why), _) => Err(why),
+            (_, Some(name)) => Ok(fixture(name)),
+            _ => Ok(s(file, "text").into()),
+        }
+    }
+
+    fn revocation_list(&self, url: &str) -> Option<Vec<u8>> {
+        let name = url.rsplit('/').next().unwrap();
+        let served = &self.0["lists"];
+        (served.is_null() || strings(served).iter().any(|l| l == name)).then(|| fixture(name))
+    }
+
+    fn unzip(&self, data: &[u8]) -> Option<Vec<u8>> {
+        (data == fixture("logo.svgz")).then(|| fixture("logo.svg"))
+    }
+
+    fn holds(&self, chain: &[&[u8]], _: Time) -> bool {
+        self.0["chain_holds"].as_bool().unwrap_or(true) && chain.len() == 3
+    }
+
+    fn signed(&self, _: &[u8], _: &Signed) -> bool {
+        self.0["lists_signed"].as_bool().unwrap_or(true)
+    }
+}
+
+fn read_bimi(c: &Json) -> bimi::Reading {
+    let (domain, ask) = (s(c, "domain"), asker(c));
+    let now = Day::new(2026, 6, 1).unwrap().time();
+    bimi::read(domain, &dmarc::read(domain, &ask), now, &ask, &Case(c))
+}
+
+#[test]
+fn brand_logos() {
+    cases("bimi", |c| json!(read_bimi(c)));
+    cases("brand-logo", |c| {
+        let fill = "a".repeat(c["fill"].as_u64().unwrap_or(0) as usize);
+        let svg = s(c, "svg").replace("{}", &fill);
+        json!(logo::BrandLogo::new(svg.as_bytes()).problems)
+    });
+    assert_eq!(mark::ROOTS.len(), 6);
+}
+
+#[test]
+fn built_with_what() {
+    cases("built-with", |c| {
+        json!(built_with::read(
+            s(c, "html").as_bytes(),
+            &serde_json::from_value(c["headers"].clone()).unwrap(),
+            &strings(&c["cookies"]),
+            s(c, "host"),
+        ))
+    });
+}
+
+#[test]
+fn email_headlines() {
+    use mail::{Reach, Route};
+    cases("email-headline", |c| {
+        let (domain, ask) = (s(c, "domain"), asker(c));
+        let route = Route::read(domain, &ask);
+        let hosts = match &route {
+            Route::Servers { servers } => servers.iter().map(|s| s.host.clone()).collect(),
+            _ => vec![domain.to_string()],
+        };
+        let reach = match (&c["reach"], c["reach"].as_u64()) {
+            (_, Some(down)) => Some(Reach::Some {
+                down: down as usize,
+            }),
+            (Json::String(all), _) if all == "all" => Some(Reach::All),
+            (Json::String(none), _) if none == "none" => Some(Reach::None),
+            (Json::String(_), _) => Some(Reach::NetworkBlocks),
+            _ => None,
+        };
+        let sending = match (s(&c["sending"], "outcome"), &c["sending"]["server"]) {
+            ("not-found", _) => sending::Reading::NotFound,
+            ("none", _) => sending::Reading::None,
+            (outcome, server) => {
+                sending_reading(outcome, serde_json::from_value(server.clone()).unwrap())
+            }
+        };
+        let file = c["policy_file"].as_str().map(str::to_string);
+        json!(
+            headline::Email {
+                domain,
+                route: &route,
+                reach,
+                sending: &sending,
+                spf: spf::Spf::read(domain, &ask).as_ref(),
+                dmarc: &dmarc::read(domain, &ask),
+                policy: &policy::read(domain, &hosts, &ask, |_| {
+                    file.ok_or(policy::Failure::Unreachable)
+                }),
+                bimi: &read_bimi(c),
+            }
+            .headline()
+        )
     });
 }

@@ -3,7 +3,7 @@ use crate::{
     term::{Sign, Term},
 };
 use serde::{Serialize, Serializer, ser::SerializeStruct};
-use std::collections::HashSet;
+use std::collections::{BTreeSet, HashSet};
 
 /// Which servers may send mail as a domain (RFC 7208).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -74,6 +74,59 @@ impl Problem {
             | BrokenInclude { .. } => true,
             Unanswered { .. } | UsesPtr | Ignored { .. } | RepeatedInclude { .. } | OldType => {
                 false
+            }
+        }
+    }
+}
+
+impl Problem {
+    /// In plain words, for the headline and for the record's own list. `domain` is the one looked
+    /// up.
+    pub fn explained(&self, domain: &str) -> String {
+        use Problem::*;
+        match self {
+            SeveralRecords => {
+                format!("{domain} has more than one SPF record, so receivers use none")
+            }
+            Syntax { term, domain: at } => {
+                let whose = if *at == host_name(domain) {
+                    "the record".into()
+                } else {
+                    format!("{at}'s record")
+                };
+                format!("{term} in {whose} isn't valid, so receivers reject all of it")
+            }
+            TooManyLookups => {
+                format!("It needs more than {LOOKUP_LIMIT} DNS lookups, where receivers stop")
+            }
+            TooManyVoidLookups { names } => {
+                let names: Vec<&str> = BTreeSet::from_iter(names.iter().map(String::as_str))
+                    .into_iter()
+                    .collect();
+                format!(
+                    "{} lead nowhere, and receivers allow only {VOID_LIMIT} such lookups",
+                    names.join(", ")
+                )
+            }
+            TooManyMailServers { name } => format!(
+                "{name} has more than {MAIL_SERVER_LIMIT} mail servers, where receivers stop"
+            ),
+            BrokenInclude { name } => {
+                format!("It includes {name}, which has no usable SPF record")
+            }
+            Unanswered { name } => format!("The lookup for {name} went unanswered"),
+            UsesPtr => "It uses ptr, which the standard says not to: it is slow, and some \
+                        receivers skip it"
+                .into(),
+            Ignored { terms } => format!(
+                "Receivers skip {}, because the record has an all",
+                terms.join(" ")
+            ),
+            RepeatedInclude { name } => {
+                format!("{name} is included twice, which wastes a lookup")
+            }
+            OldType => {
+                "There is also a record of the old SPF type, which receivers no longer read".into()
             }
         }
     }

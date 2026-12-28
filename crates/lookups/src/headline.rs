@@ -1,9 +1,14 @@
 use crate::{
-    Checks, Time,
+    Checks, Time, bimi,
     certificate::{self, Fault},
     day::days_left,
+    dmarc::{self, Policy},
+    mail::{Reach, Route},
+    policy::{self, Mode},
     registration::{self, OwnerReading},
     resolvers::{Dnssec, NameServer, RegistryMismatch},
+    sending,
+    spf::{self, Spf},
     tidy,
 };
 use serde::Serialize;
@@ -154,6 +159,174 @@ pub fn address(
         OwnerReading::Found(o) => says(Level::Fine, format!("Run by {}", o.name), address),
         OwnerReading::Unlisted => says(Level::Unknown, "No registry lists this address", address),
         OwnerReading::Unanswered => says(Level::Unknown, "The registry didn't answer", address),
+    }
+}
+
+/// What the Email lookups found.
+pub struct Email<'a> {
+    pub domain: &'a str,
+    pub route: &'a Route,
+    /// `None` when its servers weren't tried.
+    pub reach: Option<Reach>,
+    pub sending: &'a sending::Reading,
+    /// `None` when the lookup went unanswered.
+    pub spf: Option<&'a Spf>,
+    pub dmarc: &'a dmarc::Reading,
+    pub policy: &'a policy::Reading,
+    pub bimi: &'a bimi::Reading,
+}
+
+impl Email<'_> {
+    pub fn headline(&self) -> Headline {
+        use Level::*;
+        let domain = self.domain;
+        if *self.route == Route::Unanswered {
+            let note = format!("The lookup for {domain} went unanswered");
+            return says(Unknown, "Email couldn't be checked", note);
+        }
+        if self.reach == Some(Reach::None) {
+            return if *self.route == Route::Itself {
+                let note = format!("{domain} has no MX record, and nothing answers mail there");
+                says(Warn, "No mail servers are listed", note)
+            } else {
+                let note = format!("Mail to {domain} is waiting or bouncing");
+                says(Bad, "No mail server is answering", note)
+            };
+        }
+        if let policy::Reading::Found(p) = self.policy
+            && p.mode == Mode::Enforce
+            && !p.missing.is_empty()
+        {
+            let note = format!("The MTA-STS policy leaves out {}", p.missing.join(", "));
+            return says(Bad, "Some senders can't deliver", note);
+        }
+        (self.unsafe_sending())
+            .or_else(|| self.forgery())
+            .or_else(|| self.servers_down())
+            .or_else(|| self.incomplete())
+            .or_else(|| self.no_logo())
+            .unwrap_or_else(|| self.working())
+    }
+
+    fn unsafe_sending(&self) -> Option<Headline> {
+        let (title, server, note) = match self.sending {
+            sending::Reading::BadCertificate { server } => {
+                ("The sending server's certificate isn't trusted", server, "")
+            }
+            sending::Reading::NoTls { server } => (
+                "The sending server doesn't encrypt",
+                server,
+                " doesn't offer TLS",
+            ),
+            _ => return None,
+        };
+        let note = format!("{} on port {}{note}", server.host, server.port);
+        Some(says(Level::Warn, title, note))
+    }
+
+    fn forgery(&self) -> Option<Headline> {
+        if let Some(broken) = self
+            .spf
+            .and_then(|s| s.problems.iter().find(|p| p.is_fatal()))
+        {
+            return Some(says(
+                Level::Warn,
+                "SPF is broken",
+                broken.explained(self.domain),
+            ));
+        }
+        let note = match self.dmarc {
+            dmarc::Reading::Missing => "There is no DMARC record".into(),
+            dmarc::Reading::Several { at } => {
+                format!("{at} has more than one DMARC record, so receivers use none")
+            }
+            dmarc::Reading::Found(d) if d.policy == Policy::None => {
+                "DMARC is set to take no action".into()
+            }
+            _ => return None,
+        };
+        Some(says(Level::Warn, "The From address can be forged", note))
+    }
+
+    fn servers_down(&self) -> Option<Headline> {
+        if let Some(Reach::Some { down }) = self.reach {
+            let title = if down == 1 {
+                "One mail server isn't answering".into()
+            } else {
+                format!("{down} mail servers aren't answering")
+            };
+            return Some(says(
+                Level::Warn,
+                title,
+                "Others are, so mail still arrives",
+            ));
+        }
+        let sending::Reading::Silent { server } = self.sending else {
+            return None;
+        };
+        let note = format!("{} didn't answer on port {}", server.host, server.port);
+        Some(says(
+            Level::Warn,
+            "The sending server isn't answering",
+            note,
+        ))
+    }
+
+    fn incomplete(&self) -> Option<Headline> {
+        let spf = self.spf;
+        if spf.is_some_and(|s| s.record.is_none()) {
+            let note = format!(
+                "Receivers can't tell which servers may send for {}",
+                self.domain
+            );
+            return Some(says(Level::Warn, "There is no SPF record", note));
+        }
+        let problems = spf.map_or(&[][..], |s| &s.problems);
+        if spf.is_none()
+            || *self.dmarc == dmarc::Reading::Unanswered
+            || (problems.iter()).any(|p| matches!(p, spf::Problem::Unanswered { .. }))
+        {
+            let note = "A lookup went unanswered. Pull down to try again.";
+            return Some(says(Level::Unknown, "Some of it couldn't be read", note));
+        }
+        problems.iter().find_map(|p| match p {
+            spf::Problem::Ignored { terms } => Some(says(
+                Level::Warn,
+                "Part of the SPF record is ignored",
+                format!("Receivers skip {}", terms.join(" ")),
+            )),
+            _ => None,
+        })
+    }
+
+    /// A logo is optional, so only one the domain asks for and won't get is worth a line.
+    fn no_logo(&self) -> Option<Headline> {
+        let note = match self.bimi {
+            bimi::Reading::BadRecord => "The BIMI record isn't valid".into(),
+            bimi::Reading::Several { at } => {
+                format!("{at} has more than one BIMI record, so inboxes use none")
+            }
+            bimi::Reading::Found(b) => b.blocker.clone()?,
+            _ => return None,
+        };
+        Some(says(Level::Warn, "The brand logo won't show", note))
+    }
+
+    fn working(&self) -> Headline {
+        let domain = self.domain;
+        if *self.route == Route::Refused {
+            let note = format!("{domain} says so in its MX record");
+            return says(Level::Fine, "Takes no email, on purpose", note);
+        }
+        if self.reach != Some(Reach::NetworkBlocks) {
+            return says(Level::Fine, "Email is set up well", domain);
+        }
+        if let sending::Reading::Secure { .. } = self.sending {
+            let note = "Receiving couldn't be tested: this network blocks port 25";
+            return says(Level::Fine, "Email is set up well", note);
+        }
+        let note = "This network blocks port 25, so receiving wasn't tested";
+        says(Level::Unknown, "The records are in order", note)
     }
 }
 
