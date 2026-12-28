@@ -271,7 +271,7 @@ fn parties<'a>(
 
 /// The registered part of a server's name, near enough to show: `co.uk` and its like count as one
 /// ending.
-fn owning_domain(host: &str) -> String {
+pub(crate) fn owning_domain(host: &str) -> String {
     let labels: Vec<&str> = host.split('.').filter(|l| !l.is_empty()).collect();
     let long = matches!(
         labels[..],

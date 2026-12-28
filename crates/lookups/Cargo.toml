@@ -6,7 +6,9 @@ license.workspace = true
 publish = false
 
 [dependencies]
+memchr = "2"
 regex = "1"
+roxmltree = "0.21"
 serde.workspace = true
 serde_json.workspace = true
 unicode-general-category = "1"
