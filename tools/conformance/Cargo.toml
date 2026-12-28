@@ -18,3 +18,4 @@ probe.workspace = true
 serde_json.workspace = true
 palette.workspace = true
 target.workspace = true
+lookups.workspace = true
