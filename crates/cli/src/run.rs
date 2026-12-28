@@ -20,14 +20,14 @@ pub fn run(words: &[String]) -> u8 {
     let args = match Args::read(words) {
         Ok(args) => args,
         Err(e) => {
-            eprintln!("blinkengraphs: {e}\nTry `blinkengraphs help`.");
+            eprintln!("blinken: {e}\nTry `blinken help`.");
             return USAGE;
         }
     };
     match answer(args) {
         Ok(code) => code,
         Err(e) => {
-            eprintln!("blinkengraphs: {e}");
+            eprintln!("blinken: {e}");
             FAILED
         }
     }
@@ -48,12 +48,12 @@ fn answer(args: Args) -> Result<u8, String> {
             return Ok(0);
         }
         Mode::Version => {
-            write(&format!("blinkengraphs {}\n", model::VERSION))?;
+            write(&format!("blinken {}\n", model::VERSION))?;
             return Ok(0);
         }
         Mode::Ping | Mode::Trace | Mode::Probe => {
             if let Some(why) = probe::icmp_blocked() {
-                eprintln!("blinkengraphs: {why}");
+                eprintln!("blinken: {why}");
             }
             probing::run(live::options(args)?)?;
             return Ok(0);

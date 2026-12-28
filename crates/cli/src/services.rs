@@ -99,7 +99,7 @@ fn address(target: &Chosen) -> Option<String> {
 }
 
 pub fn run(target: &Chosen) -> Outcome {
-    eprintln!("blinkengraphs: {WARNING}");
+    eprintln!("blinken: {WARNING}");
     let name = target.name();
     let ports = Port::list(target.port);
     let sweep = match address(target) {

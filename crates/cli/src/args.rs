@@ -1,4 +1,4 @@
-//! The words after `blinkengraphs` (spec `rules/cli.md`, Arguments), and the help that lists them.
+//! The words after `blinken` (spec `rules/cli.md`, Arguments), and the help that lists them.
 //! One table says which command takes which option, so the two can't disagree.
 
 use crate::probing::View;
@@ -443,15 +443,15 @@ pub fn help(command: Option<Mode>) -> String {
         let modes: String = COMMANDS[..7].iter().map(line).collect();
         let rest: String = COMMANDS[7..].iter().map(line).collect();
         return format!(
-            "usage: blinkengraphs <command> [target] [options]\n\n\
+            "usage: blinken <command> [target] [options]\n\n\
              {modes}\n{rest}\n\
              A target is a name, an address, host:port or a pasted link; `gateway` is your router.\n\
-             `blinkengraphs example.com` is `check example.com`.\n\
-             `blinkengraphs help <command>` lists its options.\n"
+             `blinken example.com` is `check example.com`.\n\
+             `blinken help <command>` lists its options.\n"
         );
     };
     let (_, name, takes, does) = COMMANDS.iter().find(|c| c.0 == mode).unwrap();
-    let mut out = format!("usage: blinkengraphs {name}");
+    let mut out = format!("usage: blinken {name}");
     if !takes.is_empty() {
         out += &format!(" {takes}");
     }
@@ -515,7 +515,7 @@ mod tests {
         for (mode, name, ..) in COMMANDS {
             assert!(all.contains(&format!("\n  {name}")), "{name}");
             let own = help(Some(mode));
-            assert!(own.starts_with(&format!("usage: blinkengraphs {name}")));
+            assert!(own.starts_with(&format!("usage: blinken {name}")));
             for o in &OPTIONS {
                 let listed = own.contains(&format!("\n  {} ", o.name));
                 let taken = (OPTIONS.iter()).any(|p| p.name == o.name && (p.taken_by)(mode));
