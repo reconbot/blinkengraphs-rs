@@ -179,7 +179,8 @@ pub(crate) fn poll(fds: &[(RawFd, i16)], deadline: Instant) -> Vec<RawFd> {
 /// # Safety
 /// `sa` points to a socket address as long as its family's.
 pub(crate) unsafe fn socket_ip(sa: *const libc::sockaddr_storage) -> Option<IpAddr> {
-    let family = unsafe { sa.cast::<libc::sa_family_t>().read_unaligned() };
+    // By its field: macOS puts the length before the family.
+    let family = unsafe { (&raw const (*sa.cast::<libc::sockaddr>()).sa_family).read_unaligned() };
     match i32::from(family) {
         libc::AF_INET => {
             let a = unsafe { sa.cast::<libc::sockaddr_in>().read_unaligned() };
