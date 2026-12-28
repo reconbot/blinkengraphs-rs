@@ -12,7 +12,7 @@ use std::{
 /// Whether the OS reports a captive network.
 pub fn os_says_captive() -> bool {
     #[cfg(windows)]
-    return crate::win::captive_hint();
+    return crate::os::captive_hint();
     #[cfg(not(windows))]
     false
 }

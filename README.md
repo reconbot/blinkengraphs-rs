@@ -2,7 +2,7 @@
 
 <h1 align="center">blinkengraphs-rs</h1>
 
-<p align="center">The Rust crates behind blinkengraphs on Windows and Linux.</p>
+<p align="center">The Rust crates behind blinkengraphs on Windows and Linux, and its command line on macOS.</p>
 
 **Looking for the app?** [Download blinkengraphs](https://github.com/reconbot/blinkengraphs#download). It tells you whether a slow connection is your computer, your Wi-Fi or your internet provider.
 
@@ -15,7 +15,7 @@ This repository is for developers. It implements the [spec](https://github.com/r
 | `history`, `records` | History in SQLite, its archives and Pauses, and the spec's record formats |
 | `config`, `palette` | Settings, the spec's defaults and the Themes |
 | `probe` | ICMP, TCP, DNS and HTTPS Probes, Hop Traces and their schedule |
-| `collect`, `netdev` | CPU, memory, disk and network counters; Linux interfaces and routes |
+| `collect`, `netdev` | CPU, memory, disk and network counters; Linux and macOS interfaces and routes |
 | `target` | The Chosen Target: reading one, the Probes it takes, and its fault beside the Verdict |
 | `lookups` | What a target's DNS, registration, mail records, services and website mean |
 | `wire` | The connections those lookups make, and the speed test |
@@ -44,7 +44,7 @@ cargo test                  # all of it, the spec's vectors included
 cargo test -p conformance   # only the vectors
 ```
 
-Runs on Windows and Linux; the crates build on macOS with nothing to measure from.
+Runs on Windows, Linux and macOS. On macOS the counters are missing: the command line there measures the network only.
 
 ## Repositories
 

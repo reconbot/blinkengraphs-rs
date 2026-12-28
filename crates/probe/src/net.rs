@@ -13,10 +13,10 @@ use std::{
 /// A refused connection still proves the host answered, so it counts as a reply.
 #[cfg(windows)]
 pub fn tcp(via: Option<&Link>, addr: SocketAddr, timeout: Duration) -> Sent<TcpAnswer> {
-    match crate::win::tcp_connect(via, addr, timeout, None) {
-        crate::win::Connect::Reply(rtt) => Sent::Reply(TcpAnswer { rtt, open: true }),
-        crate::win::Connect::Closed(rtt) => Sent::Reply(TcpAnswer { rtt, open: false }),
-        crate::win::Connect::Denied => Sent::Denied,
+    match crate::os::tcp_connect(via, addr, timeout, None) {
+        crate::os::Connect::Reply(rtt) => Sent::Reply(TcpAnswer { rtt, open: true }),
+        crate::os::Connect::Closed(rtt) => Sent::Reply(TcpAnswer { rtt, open: false }),
+        crate::os::Connect::Denied => Sent::Denied,
         _ => Sent::Lost,
     }
 }
@@ -47,26 +47,18 @@ pub(crate) fn refused<T>(e: &std::io::Error) -> Sent<T> {
     }
 }
 
-/// A TCP connection from `via`'s interface on Linux; elsewhere it follows the routing table.
+/// A TCP connection from `via`'s interface.
 #[cfg(not(windows))]
 fn open(
     via: Option<&Link>,
     to: SocketAddr,
     timeout: Duration,
 ) -> std::io::Result<std::net::TcpStream> {
-    #[cfg(target_os = "linux")]
-    {
-        use socket2::{Domain, Protocol, Socket, Type};
-        let socket = Socket::new(Domain::for_address(to), Type::STREAM, Some(Protocol::TCP))?;
-        crate::linux::leave_from(&socket, via, to.ip())?;
-        socket.connect_timeout(&to.into(), timeout)?;
-        Ok(socket.into())
-    }
-    #[cfg(not(target_os = "linux"))]
-    {
-        let _ = via;
-        std::net::TcpStream::connect_timeout(&to, timeout)
-    }
+    use socket2::{Domain, Protocol, Socket, Type};
+    let socket = Socket::new(Domain::for_address(to), Type::STREAM, Some(Protocol::TCP))?;
+    crate::os::leave_from(&socket, via, to.ip())?;
+    socket.connect_timeout(&to.into(), timeout)?;
+    Ok(socket.into())
 }
 
 /// A TCP stream to `to`, from `via`'s interface.
@@ -81,8 +73,7 @@ pub(crate) fn connect<T>(
         use std::os::windows::io::AsRawSocket;
         let socket = Socket::new(Domain::for_address(to), Type::STREAM, Some(Protocol::TCP))
             .map_err(|_| Sent::Lost)?;
-        if via
-            .is_some_and(|l| !crate::win::unicast_if(socket.as_raw_socket() as _, to.is_ipv6(), l))
+        if via.is_some_and(|l| !crate::os::unicast_if(socket.as_raw_socket() as _, to.is_ipv6(), l))
         {
             return Err(Sent::Lost);
         }
@@ -139,12 +130,10 @@ fn bound(via: Option<&Link>, addr: SocketAddr) -> Option<UdpSocket> {
     #[cfg(windows)]
     if let Some(link) = via {
         use std::os::windows::io::AsRawSocket;
-        crate::win::unicast_if(socket.as_raw_socket() as _, addr.is_ipv6(), link).then_some(())?;
+        crate::os::unicast_if(socket.as_raw_socket() as _, addr.is_ipv6(), link).then_some(())?;
     }
-    #[cfg(target_os = "linux")]
-    crate::linux::leave_from(&socket, via, addr.ip()).ok()?;
-    #[cfg(not(any(windows, target_os = "linux")))]
-    let _ = via;
+    #[cfg(not(windows))]
+    crate::os::leave_from(&socket, via, addr.ip()).ok()?;
     Some(socket)
 }
 

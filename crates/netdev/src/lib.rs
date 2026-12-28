@@ -1,17 +1,36 @@
-//! Linux's network interfaces and routes, asked of the kernel over rtnetlink without root.
-//! Empty on every other platform.
-#![cfg(target_os = "linux")]
+//! Network interfaces and routes, asked of the kernel without root: over rtnetlink on Linux, over
+//! a routing socket on macOS. Empty on Windows, whose IP Helper `probe` and `collect` ask.
+#![cfg(unix)]
 
+#[cfg(target_os = "macos")]
+mod macos;
+#[cfg(target_os = "linux")]
 mod netlink;
+#[cfg(target_os = "linux")]
+mod sysfs;
 
 use std::{
     ffi::CStr,
-    fs,
     net::{IpAddr, Ipv4Addr, Ipv6Addr},
-    path::Path,
 };
 
-pub use netlink::{Route, neighbor, route};
+#[cfg(target_os = "macos")]
+use macos::kind;
+#[cfg(target_os = "macos")]
+pub use macos::{neighbor, route};
+#[cfg(target_os = "linux")]
+pub use netlink::{neighbor, route};
+#[cfg(target_os = "linux")]
+use sysfs::kind;
+
+/// How the kernel would send to an address.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Route {
+    /// The interface it leaves from.
+    pub index: u32,
+    /// The router it goes to, or `None` where the address is on the interface's own network.
+    pub gateway: Option<IpAddr>,
+}
 
 /// What the default route is looked up for, as on Windows.
 pub const INTERNET_V4: IpAddr = IpAddr::V4(Ipv4Addr::new(1, 1, 1, 1));
@@ -63,7 +82,7 @@ pub fn interfaces() -> Vec<Interface> {
         let i = out.iter().position(|i| i.name == name).unwrap_or_else(|| {
             out.push(Interface {
                 index: unsafe { libc::if_nametoindex(a.ifa_name) },
-                kind: kind(&Path::new("/sys/class/net").join(&name)),
+                kind: kind(&name),
                 name,
                 addrs: Vec::new(),
             });
@@ -72,7 +91,10 @@ pub fn interfaces() -> Vec<Interface> {
         out[i].addrs.extend(unsafe { ip(a.ifa_addr) });
     }
     unsafe { libc::freeifaddrs(list) };
-    out.retain(|i| i.index != 0);
+    // macOS keeps tunnels and radios of its own up, with no address beyond the link.
+    out.retain(|i| {
+        i.index != 0 && (cfg!(target_os = "linux") || i.addrs.iter().any(|a| !link_local(*a)))
+    });
     out
 }
 
@@ -91,6 +113,13 @@ pub fn default_interface() -> Option<u32> {
         .map(|r| r.index)
 }
 
+pub(crate) fn link_local(a: IpAddr) -> bool {
+    match a {
+        IpAddr::V4(a) => a.is_link_local(),
+        IpAddr::V6(a) => a.is_unicast_link_local(),
+    }
+}
+
 /// # Safety
 /// `sa` is null or a socket address of the size its family has.
 unsafe fn ip(sa: *const libc::sockaddr) -> Option<IpAddr> {
@@ -107,28 +136,6 @@ unsafe fn ip(sa: *const libc::sockaddr) -> Option<IpAddr> {
     }
 }
 
-/// From the interface's directory in sysfs.
-/// https://www.kernel.org/doc/Documentation/ABI/testing/sysfs-class-net
-fn kind(dir: &Path) -> Kind {
-    let read = |f: &str| fs::read_to_string(dir.join(f)).unwrap_or_default();
-    let uevent = read("uevent");
-    let devtype = uevent.lines().find_map(|l| l.strip_prefix("DEVTYPE="));
-    if dir.join("tun_flags").exists() || devtype == Some("wireguard") {
-        return Kind::Vpn;
-    }
-    if devtype == Some("wlan") || dir.join("phy80211").exists() || dir.join("wireless").exists() {
-        return Kind::WiFi;
-    }
-    if devtype == Some("wwan") {
-        return Kind::Cellular;
-    }
-    // ARPHRD_ETHER, from linux/if_arp.h.
-    match read("type").trim() {
-        "1" => Kind::Ethernet,
-        _ => Kind::Other,
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -140,44 +147,16 @@ mod tests {
     }
 
     #[test]
-    fn interfaces_are_classed_by_sysfs() {
-        let root = std::env::temp_dir().join(format!("netdev-{}", std::process::id()));
-        let make = |name: &str, files: &[(&str, &str)]| {
-            let dir = root.join(name);
-            fs::create_dir_all(&dir).unwrap();
-            for (f, text) in files {
-                fs::write(dir.join(f), text).unwrap();
-            }
-            kind(&dir)
-        };
-        assert_eq!(make("eth0", &[("type", "1\n")]), Kind::Ethernet);
-        assert_eq!(
-            make("wlan0", &[("type", "1\n"), ("uevent", "DEVTYPE=wlan\n")]),
-            Kind::WiFi
-        );
-        assert_eq!(
-            make(
-                "wg0",
-                &[("type", "65534\n"), ("uevent", "DEVTYPE=wireguard\n")]
-            ),
-            Kind::Vpn
-        );
-        assert_eq!(
-            make("tun0", &[("type", "65534\n"), ("tun_flags", "0x1002\n")]),
-            Kind::Vpn
-        );
-        assert_eq!(
-            make("wwan0", &[("type", "1\n"), ("uevent", "DEVTYPE=wwan\n")]),
-            Kind::Cellular
-        );
-        assert_eq!(make("ppp0", &[("type", "512\n")]), Kind::Other);
-        fs::remove_dir_all(&root).unwrap();
-    }
-
-    #[test]
     fn loopback_routes_to_itself() {
         let r = route("127.0.0.1".parse().unwrap(), None).unwrap();
-        assert_eq!(name(r.index).as_deref(), Some("lo"));
+        assert_eq!(
+            name(r.index).as_deref(),
+            Some(if cfg!(target_os = "macos") {
+                "lo0"
+            } else {
+                "lo"
+            })
+        );
         assert_eq!(r.gateway, None);
     }
 }

@@ -67,16 +67,8 @@ pub(crate) fn lookup(target: &Target, family: Family) -> Option<IpAddr> {
             .ok()?
             .map(|s| s.ip())
             .find(|a| family == Family::Auto || Family::of(*a) == family),
-        #[cfg(windows)]
-        Target::Gateway => crate::win::gateway(),
-        #[cfg(windows)]
-        Target::SystemResolver => crate::win::system_resolver(),
-        #[cfg(target_os = "linux")]
-        Target::Gateway => crate::linux::gateway(),
-        #[cfg(target_os = "linux")]
-        Target::SystemResolver => crate::linux::system_resolver(),
-        #[cfg(not(any(windows, target_os = "linux")))]
-        Target::Gateway | Target::SystemResolver => None,
+        Target::Gateway => crate::os::gateway(),
+        Target::SystemResolver => crate::os::system_resolver(),
         Target::Item(_) => None,
     }
 }

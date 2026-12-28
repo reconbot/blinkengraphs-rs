@@ -293,6 +293,15 @@ pub fn probe_once(
     if let Some(l) = via.filter(|l| !t.routes(l, addr)) {
         return no_route(format!("{} has no route to it", l.alias));
     }
+    // This network's own addresses need no way out of it.
+    let nearby = match addr {
+        IpAddr::V4(a) => a.is_loopback() || a.is_private() || a.is_link_local(),
+        IpAddr::V6(a) => a.is_loopback() || a.is_unique_local() || a.is_unicast_link_local(),
+    };
+    if via.is_none() && !nearby && !t.family_up(addr.is_ipv6()) {
+        let version = if addr.is_ipv6() { "IPv6" } else { "IPv4" };
+        return no_route(format!("this network has no {version}"));
+    }
     let echo_path = |addr: IpAddr| -> Option<Vec<stats::PathHop>> {
         let reqs: Vec<(IpAddr, u8)> = (1..=p.max_ttl).map(|ttl| (addr, ttl)).collect();
         t.echo(via, &reqs, p.timeout)

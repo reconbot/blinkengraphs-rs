@@ -1,20 +1,12 @@
 //! One question, one answer: `RTM_GETROUTE` and `RTM_GETNEIGH` over a netlink socket.
 //! https://man7.org/linux/man-pages/man7/rtnetlink.7.html
 
+use crate::Route;
 use std::{
     mem::{size_of, zeroed},
     net::{IpAddr, Ipv4Addr, Ipv6Addr},
     os::fd::{AsRawFd, FromRawFd, OwnedFd},
 };
-
-/// How the kernel would send to an address.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Route {
-    /// The interface it leaves from.
-    pub index: u32,
-    /// The router it goes to, or `None` where the address is on the interface's own network.
-    pub gateway: Option<IpAddr>,
-}
 
 // linux/rtnetlink.h and linux/neighbour.h, as wire formats.
 const RTA_DST: u16 = 1;
