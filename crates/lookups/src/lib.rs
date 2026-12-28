@@ -1,23 +1,34 @@
-//! What the target's DNS and mail records mean (spec `rules/lookups.md`, `rules/domain.md`,
+//! What the target's DNS, registration and mail records mean (spec `rules/lookups.md`, `rules/domain.md`,
 //! `rules/email.md`). No sockets: a program passes in how it asks.
 //!
 //! What serializes does so in the shape the spec's vectors give it, which is also the shape of
 //! the command line's `--json` parts (spec `rules/cli.md`, Records).
 
+pub mod certificate;
 mod checks;
+pub mod companies;
+mod day;
 pub mod dkim;
 pub mod dmarc;
 pub mod dns;
+pub mod headline;
 pub mod mail;
 pub mod policy;
+pub mod recog;
+pub mod registration;
 pub mod resolvers;
 pub mod senders;
 pub mod sending;
+pub mod service;
 pub mod spf;
+pub mod sweep;
 pub mod term;
 pub mod text;
+pub mod web;
+pub mod whois;
 
 pub use checks::Checks;
+pub use day::{Day, Time};
 pub use dns::{Answer, Ask, Exchange, Question, Record, RecordType, Reply, Value, Zone, host_name};
 pub use text::{listed, printable, tidy};
 
