@@ -1,5 +1,17 @@
 # Changelog
 
+## [7.0.0](https://github.com/reconbot/blinkengraphs-rs/compare/v6.0.0...v7.0.0) (2026-12-28)
+
+
+### ⚠ BREAKING CHANGES
+
+* provider loss is counted in pings, and blamed on nobody while the Gateway is unseen ([#45](https://github.com/reconbot/blinkengraphs-rs/issues/45))
+
+### Features
+
+* `domain` shows public contacts, and when a name was only seen ([#43](https://github.com/reconbot/blinkengraphs-rs/issues/43)) ([73ed7f1](https://github.com/reconbot/blinkengraphs-rs/commit/73ed7f18e6fc0547717fba6e180a3cba1c9a402c))
+* provider loss is counted in pings, and blamed on nobody while the Gateway is unseen ([#45](https://github.com/reconbot/blinkengraphs-rs/issues/45)) ([e132720](https://github.com/reconbot/blinkengraphs-rs/commit/e1327202d5f32a2e8a7486d23a6c00be05f4da4c))
+
 ## [6.0.0](https://github.com/reconbot/blinkengraphs-rs/compare/v5.1.0...v6.0.0) (2026-12-28)
 
 
