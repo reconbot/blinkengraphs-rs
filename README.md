@@ -20,8 +20,7 @@ This repository is for developers. It implements the [spec](https://github.com/r
 | `lookups` | What a target's DNS, registration, mail records, services and website mean |
 | `wire` | The connections those lookups make, and the speed test |
 | `engine` | Measures, keeps History and reaches the Verdict |
-| `meters`, `render` | What each Meter and `status` show, and Meters drawn to pixels |
-| `ipc` | What the Windows command line and tray say to each other, and the Status both platforms print |
+| `meters`, `render` | What each Meter shows, and Meters drawn to pixels |
 | `cli` | The command line: its words, its help and what each command prints |
 | `fixtures` | The spec's preview data |
 
