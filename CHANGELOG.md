@@ -1,5 +1,23 @@
 # Changelog
 
+## [8.0.0](https://github.com/reconbot/blinkengraphs-rs/compare/v7.0.0...v8.0.0) (2026-12-28)
+
+
+### ⚠ BREAKING CHANGES
+
+* an app that records History turns on the feature `disk` of `history`.
+* `version` prints `blinken X.Y.Z`, and errors start with `blinken:`.
+
+### Features
+
+* History's database is a feature, and the command line leaves it out ([#49](https://github.com/reconbot/blinkengraphs-rs/issues/49)) ([eb57d02](https://github.com/reconbot/blinkengraphs-rs/commit/eb57d0229e15c3a3d7ec56f6353ef4624e338eab))
+* the command line calls itself blinken ([#48](https://github.com/reconbot/blinkengraphs-rs/issues/48)) ([cb66129](https://github.com/reconbot/blinkengraphs-rs/commit/cb66129e55579d8e3cb120874baa4fcd005d06ea))
+
+
+### Bug Fixes
+
+* `check` tells the headline's loss in its "Internet works" step ([#46](https://github.com/reconbot/blinkengraphs-rs/issues/46)) ([77dc482](https://github.com/reconbot/blinkengraphs-rs/commit/77dc4822e58baa5469e75d429a9b70390eb0a99d))
+
 ## [7.0.0](https://github.com/reconbot/blinkengraphs-rs/compare/v6.0.0...v7.0.0) (2026-12-28)
 
 
