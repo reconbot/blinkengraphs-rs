@@ -7,6 +7,7 @@ use crate::{
     Day, Time,
     der::{ASCII, Der, SEQUENCE, Signed, base64, oid},
     host_name,
+    x509::{X509, named},
 };
 use serde::{Serialize, Serializer};
 use std::sync::LazyLock;
@@ -58,34 +59,9 @@ fn as_day<S: Serializer>(time: &Time, s: S) -> Result<S::Ok, S::Error> {
 
 impl MarkCertificate {
     pub(crate) fn new(der: &[u8]) -> Option<MarkCertificate> {
-        let [body, _, _] = Der::new(der)?.children()[..] else {
-            return None;
-        };
-        let mut fields = body.children();
-        if fields.first()?.tag == 0xA0 {
-            fields.remove(0);
-        }
-        let [serial, _, issuer, validity, subject, _, more @ ..] = &fields[..] else {
-            return None;
-        };
-        let [starts, expires] = validity.children()[..] else {
-            return None;
-        };
-        let extensions: Vec<Vec<Der>> = more
-            .iter()
-            .find(|f| f.tag == 0xA3)
-            .and_then(|f| f.children().first().map(Der::children))
-            .unwrap_or_default()
-            .iter()
-            .map(Der::children)
-            .collect();
-        let value = |arcs: &[u32]| {
-            let wanted = oid(arcs);
-            let mut all = extensions.iter();
-            let found = all.find(|e| e.first().is_some_and(|id| id.is_oid(&wanted)))?;
-            Der::new(found.last()?.content)
-        };
-        let mark = named(subject, &[1, 3, 6, 1, 4, 1, 53_087, 1, 13]);
+        let x = X509::new(der)?;
+        let value = |arcs: &[u32]| x.extension(arcs);
+        let mark = named(&x.subject, &[1, 3, 6, 1, 4, 1, 53_087, 1, 13]);
         let purpose = oid(&[1, 3, 6, 1, 5, 5, 7, 3, 31]);
         Some(MarkCertificate {
             kind: match mark.as_deref() {
@@ -93,16 +69,16 @@ impl MarkCertificate {
                 _ => Kind::Common,
             },
             mark,
-            organization: named(subject, &[2, 5, 4, 10]),
-            issuer: named(issuer, &[2, 5, 4, 10]),
+            organization: named(&x.subject, &[2, 5, 4, 10]),
+            issuer: named(&x.issuer, &[2, 5, 4, 10]),
             names: value(&[2, 5, 29, 17])
                 .map_or(vec![], |v| v.children())
                 .iter()
                 .filter(|n| n.tag == 0x82)
                 .map(|n| host_name(&n.text()))
                 .collect(),
-            starts: starts.time()?,
-            expires: expires.time()?,
+            starts: x.starts,
+            expires: x.expires,
             logo: value(&[1, 3, 6, 1, 5, 5, 7, 1, 12]).and_then(|v| logo(&v)),
             for_marks: value(&[2, 5, 29, 37])
                 .is_some_and(|v| v.children().iter().any(|p| p.is_oid(&purpose))),
@@ -113,9 +89,9 @@ impl MarkCertificate {
                 .map(Der::text)
                 .filter(|u| u.to_lowercase().starts_with("http"))
                 .collect(),
-            serial: serial.content.into(),
-            subject_name: subject.whole.into(),
-            issuer_name: issuer.whole.into(),
+            serial: x.serial.content.into(),
+            subject_name: x.subject.whole.into(),
+            issuer_name: x.issuer.whole.into(),
             der: der.into(),
         })
     }
@@ -129,15 +105,6 @@ impl MarkCertificate {
     }
 }
 
-fn named(name: &Der, arcs: &[u32]) -> Option<String> {
-    let wanted = oid(arcs);
-    let parts = name.children().into_iter().flat_map(|set| set.children());
-    parts.map(|p| p.children()).find_map(|p| match p[..] {
-        [id, value] if id.is_oid(&wanted) => Some(value.text()),
-        _ => None,
-    })
-}
-
 /// The subject's logo (RFC 9399 section 4.1), not its issuer's or a community's.
 fn logo(value: &Der) -> Option<Vec<u8>> {
     let subject = value.children().into_iter().find(|c| c.tag == 0xA2)?;
@@ -149,7 +116,7 @@ fn logo(value: &Der) -> Option<Vec<u8>> {
 }
 
 /// The certificates in a PEM file, in its order.
-pub(crate) fn pem(text: &str) -> Vec<Vec<u8>> {
+pub fn pem(text: &str) -> Vec<Vec<u8>> {
     text.split("-----BEGIN CERTIFICATE-----")
         .skip(1)
         .filter_map(|p| p.split("-----END CERTIFICATE-----").next())

@@ -20,3 +20,4 @@ serde_json.workspace = true
 palette.workspace = true
 target.workspace = true
 lookups.workspace = true
+wire.workspace = true

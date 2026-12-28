@@ -434,8 +434,9 @@ pub mod whole {
     /// system then says nothing for as long as it is given.
     const PATIENCE: Duration = Duration::from_secs(1);
 
-    type SharedAsk = std::sync::Arc<dyn Fn(&str, RecordType) -> Answer + Send + Sync>;
-    type SharedExchange = std::sync::Arc<dyn Fn(&str, &Question) -> Option<Reply> + Send + Sync>;
+    pub type SharedAsk = std::sync::Arc<dyn Fn(&str, RecordType) -> Answer + Send + Sync>;
+    pub type SharedExchange =
+        std::sync::Arc<dyn Fn(&str, &Question) -> Option<Reply> + Send + Sync>;
 
     /// Everything but a TXT question goes to the system's resolver alone.
     pub fn answer(

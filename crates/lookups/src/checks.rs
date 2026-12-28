@@ -5,6 +5,7 @@ use std::sync::LazyLock;
 #[derive(Debug, Deserialize)]
 pub struct Checks {
     pub resolvers: Vec<Resolver>,
+    pub timeouts_ms: Timeouts,
     pub limits: Limits,
     /// When a registration's end starts to matter: ICANN has registrars remind the owner about a
     /// month before.
@@ -31,6 +32,24 @@ pub struct EndsSoon {
     pub life: f64,
 }
 
+/// How long each question may take, all of it.
+#[derive(Debug, Deserialize)]
+pub struct Timeouts {
+    pub resolver: u64,
+    pub name_server: u64,
+    pub certificate: u64,
+    pub web: u64,
+    pub web_headers: u64,
+    pub revocation_list: u64,
+    pub whois: u64,
+    pub mail: u64,
+    pub port_connect: u64,
+    pub port_first_byte: u64,
+    /// After a byte, before taking it for the last.
+    pub port_quiet: u64,
+    pub port_total: u64,
+}
+
 #[derive(Debug, Deserialize)]
 pub struct Limits {
     /// Of a domain's servers. Each is a connection of its own, and one DNS reply can name
@@ -42,6 +61,11 @@ pub struct Limits {
     /// The most a web reply's headers and its chunks' own lines may take.
     pub http_overhead_bytes: usize,
     pub recog_text: usize,
+    pub file_bytes: usize,
+    pub policy_bytes: usize,
+    pub whois_bytes: usize,
+    pub service_bytes: usize,
+    pub ports_at_once: usize,
     pub spf_names: usize,
     pub spf_senders_per_record: usize,
     pub spf_addresses_per_host: usize,
