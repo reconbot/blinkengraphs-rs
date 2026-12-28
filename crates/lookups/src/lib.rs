@@ -43,7 +43,7 @@ pub use dns::{Answer, Ask, Exchange, Question, Record, RecordType, Reply, Value,
 pub use text::{listed, printable, tidy};
 
 /// `f` of every item at once, in the items' order. Each is a wait on the network, not work.
-pub(crate) fn each<T: Sync, R: Send>(items: &[T], f: impl Fn(&T) -> R + Sync) -> Vec<R> {
+pub fn each<T: Sync, R: Send>(items: &[T], f: impl Fn(&T) -> R + Sync) -> Vec<R> {
     std::thread::scope(|s| {
         let running: Vec<_> = items.iter().map(|i| s.spawn(|| f(i))).collect();
         running.into_iter().map(|t| t.join().unwrap()).collect()

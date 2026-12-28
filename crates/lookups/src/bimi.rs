@@ -374,7 +374,7 @@ fn blocker(from: &str, gap: Option<Gap>, logo: &Logo, evidence: &Evidence) -> Op
 }
 
 /// To follow what was fetched.
-fn unfetched(why: &Failure) -> String {
+pub fn unfetched(why: &Failure) -> String {
     match why {
         Failure::Unreachable => "couldn't be fetched".into(),
         Failure::BadCertificate => "is on a server whose own certificate isn't trusted".into(),

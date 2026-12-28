@@ -234,29 +234,59 @@ fn front(host: &str, port: u16) -> String {
     format!("https://{}/", url.authority())
 }
 
+/// What came of reading a site's front page.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum FrontPage {
+    /// What it was made with, and the host it came from in the end.
+    Read(Vec<built_with::Tool>, String),
+    /// The site didn't give it: some turn away anything but a browser.
+    Refused(u16),
+    NotHtml,
+    Unanswered,
+}
+
 /// What the front page says it was made with. Redirects are followed, as a browser does; its
-/// scripts don't run, and nothing it refers to is loaded. `None` when there is no page to read.
-pub fn built_with(host: &str, port: u16) -> Option<Vec<built_with::Tool>> {
+/// scripts don't run, and nothing it refers to is loaded.
+pub fn front_page(host: &str, port: u16) -> FrontPage {
     let get = Get {
         redirects: 10,
         ..Get::default()
     };
-    let (reply, host) = get.get(&front(host, port)).ok()?;
+    let Ok((reply, host)) = get.get(&front(host, port)) else {
+        return FrontPage::Unanswered;
+    };
     let says = |name: &str, part: &str| {
         let value = reply.headers.get(name);
         value.is_some_and(|v| v.to_lowercase().contains(part))
     };
-    if reply.status != 200 || !says("content-type", "html") {
-        return None;
+    if reply.status != 200 {
+        return FrontPage::Refused(reply.status);
+    }
+    if !says("content-type", "html") {
+        return FrontPage::NotHtml;
     }
     // Asked not to, some servers compress it all the same.
     let html = if says("content-encoding", "gzip") {
-        unzip(&reply.body)?
+        match unzip(&reply.body) {
+            Some(html) => html,
+            None => return FrontPage::NotHtml,
+        }
     } else {
         reply.body
     };
     let headers = reply.headers.into_iter().collect();
-    Some(built_with::read(&html, &headers, &reply.cookies, &host))
+    let tools = built_with::read(&html, &headers, &reply.cookies, &host);
+    FrontPage::Read(tools, host)
+}
+
+/// A domain's MTA-STS policy file. Senders follow no redirect (RFC 8461 section 3.3).
+pub fn policy(url: &str) -> Result<String, Failure> {
+    let get = Get {
+        limit: Checks::get().limits.policy_bytes,
+        ..Get::default()
+    };
+    let file = get.file(url)?;
+    Ok(String::from_utf8_lossy(&file).into_owned())
 }
 
 /// Up to the most a file may be, so a small one can't fill the memory.

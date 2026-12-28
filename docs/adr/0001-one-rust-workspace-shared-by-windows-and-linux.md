@@ -5,8 +5,8 @@
 These crates began inside blinkengraphs-win. The Linux command line needs the same rules, History, engine and `probe`, in the same language, so they moved here with their history and both repos import one copy. blinkengraphs-kit does the same for the two Apple apps.
 
 - **What is here runs on both systems**, or is one system's half of a seam both use: `probe::Transport` and `collect::Collector` have a Windows and a Linux implementation side by side, so a change to a seam changes both in one pull request.
-- **What only one program uses stays with it.** The tray, the Panel, the installer, `update` and `linkcheck` are in blinkengraphs-win; how Linux measures with no background app is in blinkengraphs-linux.
-- **`cli` holds the commands both programs share**: their arguments, the text and JSON they print, and all of `probe`, `export` and `series`. Each program adds its own commands and its own help.
+- **What only one program uses stays with it.** The tray, the Panel, the installer, `update` and `linkcheck` are in blinkengraphs-win.
+- **`cli` is the whole command line** (spec ADR 0019): its words, its help, what each command measures or looks up, and what it prints. A program's `main` calls `cli::run`.
 - **One version for every crate.** An app pins one release tag of this repo as a git dependency. Nothing is published to crates.io.
 
 ## Decisions that came along

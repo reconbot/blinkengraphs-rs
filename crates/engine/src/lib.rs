@@ -28,6 +28,8 @@ pub struct Shared {
     pub history: History,
     /// Most severe first; empty while Diagnostics is off.
     pub findings: Vec<Finding>,
+    /// What the Verdict stands on (spec `rules/verdict-state.md`).
+    pub state: verdict::State,
     /// Each rule as the Verdict checked it, for the Panel's breakdown.
     pub walk: Vec<verdict::Step>,
     /// Diagnostics is off: there is no Verdict (spec `rules/probe-group.md`, Off).
@@ -97,6 +99,7 @@ impl Engine {
         let shared = Arc::new(Mutex::new(Shared {
             history,
             findings: vec![],
+            state: verdict::State::default(),
             walk: vec![],
             diagnostics_off: false,
             processes: vec![],
@@ -694,6 +697,7 @@ impl<S: Sensors> Monitor<S> {
         };
         let at = self.epoch.elapsed().as_secs_f64();
         s.findings = self.machine.run(at, run, self.timing);
+        s.state = self.machine.state().clone();
         s.walk = verdict::Verdict::default().walk_in(self.machine.state(), false);
     }
 
@@ -919,6 +923,7 @@ impl<S: Sensors> Monitor<S> {
         };
         let clock = now.saturating_duration_since(self.epoch).as_secs_f64();
         s.findings = self.machine.run(clock, run, self.timing);
+        s.state = self.machine.state().clone();
         s.walk = v.walk_in(self.machine.state(), evidence);
         self.episodes.retain(s.history.episode_floor());
         let changed = if matches!(

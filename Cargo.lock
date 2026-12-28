@@ -193,6 +193,7 @@ name = "cli"
 version = "5.0.0"
 dependencies = [
  "config",
+ "engine",
  "history",
  "ipc",
  "lookups",
@@ -200,8 +201,11 @@ dependencies = [
  "probe",
  "ratatui",
  "records",
+ "serde",
  "serde_json",
  "target",
+ "verdict",
+ "wire",
 ]
 
 [[package]]

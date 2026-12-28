@@ -120,6 +120,8 @@ impl Column {
     pub fn cell(self, s: &Stats) -> String {
         let ms = |v: Option<f32>| v.map_or("–".into(), |v| format!("{v:.1}"));
         match self {
+            // Nothing was sent, as for a name with no address: 0% would read as fine.
+            Column::Loss if s.sent == 0 => "–".into(),
             Column::Loss => format!("{:.1}", s.loss() * 100.0),
             Column::Sent => s.sent.to_string(),
             Column::Last => ms(s.last),
@@ -280,13 +282,26 @@ pub struct Host {
 }
 
 impl Host {
-    /// The name as given, then the address it reached; a bare address shows its reverse DNS.
+    /// The host, then the address it reached; an address shows its reverse DNS. A web request is
+    /// named by its whole URL.
     pub fn label(&self) -> String {
-        match self.addr {
-            None => format!("{} (?)", self.name),
-            Some(a) if self.name.parse::<IpAddr>() == Ok(a) => named(a),
-            Some(a) => format!("{} ({a})", self.name),
-        }
+        let url = self.name.parse::<model::Probe>().ok();
+        let url = url.filter(|_| self.kind != Kind::Http);
+        let name = url
+            .as_ref()
+            .map_or(self.name.clone(), |p| p.target.to_string());
+        let via = url.as_ref().and_then(|p| p.via.as_ref());
+        let via = via.map_or(String::new(), |v| format!(" via {v}"));
+        let host = match self.addr {
+            None => match url.map(|p| p.family()) {
+                Some(model::Family::V4) => format!("{name} IPv4 (?)"),
+                Some(model::Family::V6) => format!("{name} IPv6 (?)"),
+                _ => format!("{name} (?)"),
+            },
+            Some(a) if name.parse::<IpAddr>() == Ok(a) => named(a),
+            Some(a) => format!("{name} ({a})"),
+        };
+        host + &via
     }
 
     pub fn new(name: &str, kind: Kind) -> Host {
@@ -376,6 +391,10 @@ mod tests {
         assert_eq!(h.label(), "example.com (?)");
         h.addr = Some("192.0.2.7".parse().unwrap());
         assert_eq!(h.label(), "example.com (192.0.2.7)");
+        let mut url = Host::new("icmp://example.com?family=ip6&via=eth0", Kind::Icmp);
+        assert_eq!(url.label(), "example.com IPv6 (?) via eth0");
+        url.addr = h.addr;
+        assert_eq!(url.label(), "example.com (192.0.2.7) via eth0");
         let mut ip = Host::new("192.0.2.8", Kind::Icmp);
         ip.addr = Some("192.0.2.8".parse().unwrap());
         assert_eq!(ip.label(), "192.0.2.8", "no reverse name has come back");
