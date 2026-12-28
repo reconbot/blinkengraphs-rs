@@ -1,9 +1,13 @@
 pub mod archive;
+#[cfg_attr(not(feature = "disk"), path = "no_disk.rs")]
+mod disk;
 pub mod pause;
 pub mod range;
 mod sketch;
 mod store;
 pub use archive::Row;
+#[cfg(feature = "disk")]
+pub use disk::{export, spans};
 pub use range::{GraphPoint, Range, State};
 pub use sketch::{Sketch, index as sketch_index, rep as sketch_rep};
 
@@ -11,7 +15,6 @@ use archive::{Archive, written};
 use model::{Aggregate, HopResult, LinkId, Metric, Probe, ProbeResult, ProbeStat, Sample};
 use pause::{Pause, Resume, paused_s};
 use range::Sources;
-use rusqlite::Connection;
 use std::cell::RefCell;
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap, VecDeque},
@@ -1203,6 +1206,7 @@ pub struct Filter {
     pub archive: Option<usize>,
 }
 
+#[cfg(feature = "disk")]
 impl Filter {
     fn names(&self, name: &str) -> bool {
         self.series.is_empty() || self.series.iter().any(|g| glob(g, name))
@@ -1223,95 +1227,7 @@ pub struct ExportNames<'a> {
     pub interface: &'a dyn Fn(u64) -> Option<String>,
 }
 
-/// Every stored Row `filter` admits as an Export Row (spec `rules/records.md`), in key,
-/// interface, gateway, archive and start order. Reads through its own read-only connection
-/// so it never waits on the writer (WAL). Returns how many Rows it wrote.
-pub fn export(
-    db: &Path,
-    filter: &Filter,
-    format: Format,
-    names: &ExportNames,
-    out: &mut dyn std::io::Write,
-) -> std::io::Result<u64> {
-    use std::io::Write;
-    let err = |e: rusqlite::Error| std::io::Error::other(e);
-    let c =
-        Connection::open_with_flags(db, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY).map_err(err)?;
-    let mut stmt = c
-        .prepare(
-            "SELECT k.name, r.archive, r.m, r.n, r.lost, r.sum, r.min, r.max, r.sk FROM row r
-             JOIN key k ON k.id = r.key
-             WHERE r.m >= ?1 AND r.m <= ?2 AND (?3 < 0 OR r.archive = ?3)",
-        )
-        .map_err(err)?;
-    let mut rows = stmt
-        .query(rusqlite::params![
-            filter.since.unwrap_or(0) as i64,
-            filter.until.map_or(i64::MAX, |u| u as i64),
-            filter.archive.map_or(-1, |a| a as i64),
-        ])
-        .map_err(err)?;
-    let mut out_rows = Vec::new();
-    while let Some(r) = rows.next().map_err(err)? {
-        let name: String = r.get(0).map_err(err)?;
-        // Rows written before a key's naming changed can't be named; they are left out.
-        let Some(key) = Key::from_id(&name) else {
-            continue;
-        };
-        let (series, link, network) = match &key {
-            Key::Metric(m) => (format!("{}#{}", m.url(), m.series()), None, false),
-            Key::Probe(l, p) => (format!("{p}#latency"), l.as_ref(), true),
-            Key::LinkMetric(l, m) => (format!("{}#{}", m.url(), m.series()), Some(l), false),
-        };
-        if !filter.names(&series) {
-            continue;
-        }
-        let Ok(m) = store::row(r, 3) else {
-            continue;
-        };
-        let archive = r.get::<_, i64>(1).map_err(err)? as usize;
-        out_rows.push(records::Row {
-            key: series,
-            interface: link
-                .map(|l| (names.interface)(l.luid).unwrap_or_else(|| format!("{:016x}", l.luid))),
-            gateway: link.and_then(|l| l.gateway).map(|g| g.to_string()),
-            archive: archive_name(archive).into(),
-            start: r.get::<_, i64>(2).map_err(err)? as u64,
-            step_s: names.steps.get(archive).copied().unwrap_or(0),
-            n: m.n,
-            lost: network.then_some(m.lost),
-            sum: m.sum,
-            min: m.min,
-            max: m.max,
-            avg: m.value(Aggregate::Avg),
-            p50: m.value(Aggregate::P50),
-            p95: m.value(Aggregate::P95),
-            p99: m.value(Aggregate::P99),
-        });
-    }
-    out_rows.sort_by(|a, b| {
-        (&a.key, &a.interface, &a.gateway, &a.archive, a.start).cmp(&(
-            &b.key,
-            &b.interface,
-            &b.gateway,
-            &b.archive,
-            b.start,
-        ))
-    });
-    let mut w = std::io::BufWriter::new(out);
-    if format == Format::Csv {
-        writeln!(w, "{}", records::ROW_COLUMNS.join(","))?;
-    }
-    for r in &out_rows {
-        match format {
-            Format::Csv => w.write_all(r.csv().as_bytes())?,
-            Format::Jsonl => writeln!(w, "{}", r.json())?,
-        }
-    }
-    w.flush()?;
-    Ok(out_rows.len() as u64)
-}
-
+#[cfg(feature = "disk")]
 fn archive_name(i: usize) -> &'static str {
     ["A1", "A2", "A3"].get(i).copied().unwrap_or("?")
 }
@@ -1324,47 +1240,6 @@ pub struct Span {
     pub first: u64,
     pub last: u64,
     pub rows: u64,
-}
-
-/// What History holds, per series and archive, within `filter`.
-pub fn spans(db: &Path, filter: &Filter) -> std::io::Result<Vec<Span>> {
-    let err = |e: rusqlite::Error| std::io::Error::other(e);
-    let c =
-        Connection::open_with_flags(db, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY).map_err(err)?;
-    let mut stmt = c
-        .prepare(
-            "SELECT k.name, r.archive, MIN(r.m), MAX(r.m), COUNT(*) FROM row r
-             JOIN key k ON k.id = r.key
-             WHERE r.m >= ?1 AND r.m <= ?2 AND (?3 < 0 OR r.archive = ?3)
-             GROUP BY k.name, r.archive ORDER BY k.name, r.archive",
-        )
-        .map_err(err)?;
-    let rows = stmt
-        .query_map(
-            rusqlite::params![
-                filter.since.unwrap_or(0) as i64,
-                filter.until.map_or(i64::MAX, |u| u as i64),
-                filter.archive.map_or(-1, |a| a as i64),
-            ],
-            |r| {
-                Ok(Span {
-                    series: r.get(0)?,
-                    archive: archive_name(r.get::<_, i64>(1)? as usize),
-                    first: r.get::<_, i64>(2)? as u64,
-                    last: r.get::<_, i64>(3)? as u64,
-                    rows: r.get::<_, i64>(4)? as u64,
-                })
-            },
-        )
-        .map_err(err)?;
-    let mut out = Vec::new();
-    for s in rows {
-        let s = s.map_err(err)?;
-        if filter.names(&s.series) {
-            out.push(s);
-        }
-    }
-    Ok(out)
 }
 
 /// `*` matches any run of characters and `?` one; everything else matches itself.
@@ -1428,6 +1303,7 @@ fn percentile(mut v: Vec<f32>, x: usize) -> Option<f32> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use rusqlite::Connection;
 
     fn limits() -> Limits {
         Limits {

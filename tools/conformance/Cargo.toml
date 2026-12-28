@@ -8,7 +8,7 @@ publish = false
 [dev-dependencies]
 model.workspace = true
 cli.workspace = true
-history.workspace = true
+history = { workspace = true, features = ["disk"] }
 verdict.workspace = true
 records.workspace = true
 render.workspace = true
