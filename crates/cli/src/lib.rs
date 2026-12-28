@@ -2,6 +2,7 @@
 //! such as `start` on Windows, then gives the rest to [`Cmd::parse`]; `status`, `watch`, `set`
 //! and `get` run in the program, because only it knows who measures.
 
+pub mod args;
 pub mod data;
 pub mod probing;
 mod text;

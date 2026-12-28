@@ -11,6 +11,8 @@ ipc.workspace = true
 config.workspace = true
 history.workspace = true
 probe.workspace = true
+target.workspace = true
+lookups.workspace = true
 records.workspace = true
 serde_json.workspace = true
 ratatui = { version = "0.30.2", default-features = false, features = ["crossterm"] }

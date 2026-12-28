@@ -23,6 +23,7 @@ meters = { path = "crates/meters" }
 engine = { path = "crates/engine" }
 target = { path = "crates/target" }
 lookups = { path = "crates/lookups" }
+cli = { path = "crates/cli" }
 ipc = { path = "crates/ipc" }
 tiny-skia = "0.11"
 serde = { version = "1", features = ["derive"] }

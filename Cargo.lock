@@ -146,11 +146,13 @@ dependencies = [
  "config",
  "history",
  "ipc",
+ "lookups",
  "model",
  "probe",
  "ratatui",
  "records",
  "serde_json",
+ "target",
 ]
 
 [[package]]
@@ -192,7 +194,7 @@ version = "5.0.0"
 dependencies = [
  "history",
  "model",
- "palette 4.1.0",
+ "palette 5.0.0",
  "probe",
  "serde",
  "serde_json",
@@ -203,13 +205,14 @@ dependencies = [
 name = "conformance"
 version = "5.0.0"
 dependencies = [
+ "cli",
  "config",
  "fixtures",
  "history",
  "lookups",
  "meters",
  "model",
- "palette 4.1.0",
+ "palette 5.0.0",
  "probe",
  "records",
  "render",
@@ -1028,7 +1031,7 @@ version = "5.0.0"
 dependencies = [
  "ab_glyph",
  "model",
- "palette 4.1.0",
+ "palette 5.0.0",
  "tiny-skia",
 ]
 
