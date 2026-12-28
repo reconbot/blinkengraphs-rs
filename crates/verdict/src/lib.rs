@@ -14,6 +14,9 @@ pub enum FaultDomain {
     LocalLoad,
     Lan,
     Isp,
+    /// Somewhere on the way there, when the Gateway answers no ping and so the LAN and the ISP
+    /// can't be told apart.
+    Internet,
     Dns,
     Remote,
     IcmpFiltering,
@@ -306,6 +309,17 @@ fn shown(loss: f32) -> u32 {
 }
 
 type M<'a> = &'a Member;
+
+/// The first of equals: role order (spec `rules/verdict.md`).
+fn loses_most<'a>(members: impl Iterator<Item = &'a M<'a>>) -> Option<M<'a>> {
+    members.copied().reduce(|a, b| {
+        if shown(b.stat.loss) > shown(a.stat.loss) {
+            b
+        } else {
+            a
+        }
+    })
+}
 
 fn is_icmp(m: &Member) -> bool {
     matches!(m.role, Role::IcmpIp4 | Role::IcmpIp6)
@@ -624,45 +638,48 @@ fn network(input: &Input, w: &mut Walk) -> Vec<Finding> {
                     "This network blocks ping; the web works".into(),
                 )
             });
-        } else if let Some(bad) = internet
-            .iter()
-            .filter(|m| m.stat.loss >= LOSS_WARN)
-            // The first of equals wins: role order (spec `rules/verdict.md`).
-            .reduce(|a, b| {
-                if shown(b.stat.loss) > shown(a.stat.loss) {
-                    b
-                } else {
-                    a
-                }
-            })
-        {
+        } else if let Some(bad) = loses_most(internet.iter().filter(|m| m.stat.loss >= LOSS_WARN)) {
+            // A ping is one packet; an HTTPS check fails when any of several is late. Where ping
+            // can't speak, HTTPS does (spec `rules/verdict.md`, Whose loss rule 5 tells).
+            let by_ping = any_icmp && !(icmp_lost && any_https);
+            let teller = loses_most(internet.iter().filter(|m| is_icmp(m) == by_ping));
+            let teller = teller.unwrap_or(bad);
+            // The LAN and the ISP then lose alike.
+            let unseen = !vpn && (gateway.is_empty() || ignores_ping || gw_loss >= 1.0);
             let all_bad = internet.iter().all(|m| past(m.stat.loss) >= LOSS_WARN);
             let worst_says = format!("worst {}", lost(bad));
             w.checked(
                 all_bad,
                 RULES[2],
                 format!(
-                    "worst {}; every Internet member at 5% or more blames the ISP",
-                    lost_past(bad)
+                    "worst {}; every Internet member at 5% or more {}",
+                    lost_past(teller),
+                    if unseen {
+                        "is loss on the way, and the Gateway answers no ping to tell where"
+                    } else {
+                        "blames the ISP"
+                    }
                 ),
             );
             if all_bad {
                 fired_at(w, 2);
             }
             if all_bad {
-                let sev = if past(bad.stat.loss) >= LOSS_CRIT {
+                let sev = if past(teller.stat.loss) >= LOSS_CRIT {
                     Severity::Crit
                 } else {
                     Severity::Warn
                 };
-                let headline = format!(
-                    "Your {} is losing {} of packets",
-                    if vpn { "VPN" } else { "provider" },
-                    pct(bad.stat.loss)
-                );
+                let loss = pct(teller.stat.loss);
+                let headline = if unseen {
+                    format!("Losing {loss} of packets on the way to the internet")
+                } else {
+                    let whose = if vpn { "VPN" } else { "provider" };
+                    format!("Your {whose} is losing {loss} of packets")
+                };
                 out.push(Finding {
                     rule: Some(Rule::IspLoss),
-                    domain: blame,
+                    domain: if unseen { FaultDomain::Internet } else { blame },
                     severity: sev,
                     headline,
                 });
