@@ -738,20 +738,25 @@ fn figure(rtt_ms: Option<f32>, loss: Option<f32>) -> String {
 fn table(hops: &[history::Hop]) -> String {
     let ms = |v: Option<f32>| v.map_or("–".into(), |v| format!("{v:.1}"));
     let mut out = format!(
-        "{:>3}  {:>5} {:>7} {:>7}  Router\n",
+        "{:>5}  {:>5} {:>7} {:>7}  Router\n",
         "Hop", "Loss", "p95 ms", "Best"
     );
-    for h in hops {
-        let router = h.addr.map_or("no answer".into(), |a| {
-            let name = probe::names::name(a).map(|n| lookups::printable(&n, 255, 1));
-            name.map_or(a.to_string(), |n| format!("{n} ({a})"))
-        });
-        let (loss, p95) = (percent(h.loss), ms(h.p95_ms));
-        out += &format!(
-            "{:>3}  {loss:>5} {p95:>7} {:>7}  {router}\n",
-            h.ttl,
-            ms(h.best_ms)
-        );
+    // Routers that answer no trace come in runs, and a row for each says nothing more.
+    for run in hops.chunk_by(|a, b| a.addr.is_none() && b.addr.is_none()) {
+        let (h, last) = (&run[0], &run[run.len() - 1]);
+        let Some(addr) = h.addr else {
+            let which = if run.len() > 1 {
+                format!("{}-{}", h.ttl, last.ttl)
+            } else {
+                h.ttl.to_string()
+            };
+            out += &format!("{which:>5}  {:>5} {:>7} {:>7}  no answer\n", "–", "–", "–");
+            continue;
+        };
+        let name = probe::names::name(addr).map(|n| lookups::printable(&n, 255, 1));
+        let router = name.map_or(addr.to_string(), |n| format!("{n} ({addr})"));
+        let (loss, p95, best) = (percent(h.loss), ms(h.p95_ms), ms(h.best_ms));
+        out += &format!("{:>5}  {loss:>5} {p95:>7} {best:>7}  {router}\n", h.ttl);
     }
     out
 }
@@ -963,5 +968,36 @@ pub mod tests {
         assert!(!settled(Standing::Waiting));
         assert!(!settled(stat(0.2, Some(20.0))));
         assert!(settled(Standing::NotSent(NotSent::Unreachable)));
+    }
+
+    #[test]
+    fn routers_that_answer_no_trace_share_a_row() {
+        let hop = |ttl, addr: Option<&str>| history::Hop {
+            ttl,
+            addr: addr.map(|a| a.parse().unwrap()),
+            sent: 5,
+            loss: if addr.is_some() { 0.0 } else { 1.0 },
+            last_ms: None,
+            best_ms: None,
+            avg_ms: None,
+            p95_ms: None,
+            worst_ms: None,
+            rtts: vec![],
+        };
+        let hops = [
+            hop(1, None),
+            hop(2, Some("192.0.2.1")),
+            hop(3, None),
+            hop(4, None),
+        ];
+        let table = table(&hops);
+        let rows: Vec<Vec<&str>> = table
+            .lines()
+            .map(|l| l.split_whitespace().collect())
+            .collect();
+        assert_eq!(rows.len(), 4);
+        assert_eq!(rows[1][0], "1");
+        assert_eq!(rows[2][..2], ["2", "0%"]);
+        assert_eq!(rows[3][0], "3-4");
     }
 }

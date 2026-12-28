@@ -406,12 +406,18 @@ impl Domain {
                 page.part(&format!("Records of {name}"));
                 shown = Some(name);
             }
+            let first = |r: &lookups::Record| match r.value {
+                Value::Mail { preference, .. } => preference,
+                _ => 0,
+            };
             let values: Vec<String> = match answer {
                 Answer::None => vec!["None".into()],
                 Answer::Failed => vec!["No answer".into()],
                 Answer::Records(all) => {
                     let own = all.iter().filter(|r| r.kind == *kind);
-                    own.map(|r| r.value.shown()).collect()
+                    let mut own: Vec<&lookups::Record> = own.collect();
+                    own.sort_by_key(|r| first(r));
+                    own.iter().map(|r| r.value.shown()).collect()
                 }
             };
             page.fact(&mode::spelled(kind).to_uppercase(), &values);
