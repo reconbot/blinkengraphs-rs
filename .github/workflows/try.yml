@@ -14,7 +14,8 @@ jobs:
       - run: cargo build -p cli --example blinkengraphs
       - run: |
           b=target/debug/examples/blinkengraphs
-          netstat -rn | head -40; cat /etc/resolv.conf
-          for c in "ping gateway --count 3 --plain" "ping 1.1.1.1 --count 3 --plain" "trace 1.1.1.1 --count 2 --plain" "trace github.com:443 --count 2 --plain" "check github.com" "domain github.com" "email zoom.us" "services 127.0.0.1" "speed"; do
+          cargo test -p netdev -p probe 2>&1 | grep -E 'test |panicked|FAILED' || true
+          ping -c 2 192.168.64.1; ping -c 2 127.0.0.1; traceroute -n -m 5 -w 1 1.1.1.1; sudo traceroute -n -P tcp -p 443 -m 5 -w 1 1.1.1.1
+          for c in "ping gateway --count 2 --plain" "ping 1.1.1.1 --count 2 --plain" "ping 127.0.0.1 --count 2 --plain" "ping ::1 --count 2 --plain" "trace 127.0.0.1 --count 2 --plain" "probe tcp://1.1.1.1:443 --count 2 --plain"; do
             echo "::group::$c"; $b $c; echo "exit $?"; echo "::endgroup::"
           done

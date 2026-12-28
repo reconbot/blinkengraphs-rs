@@ -292,7 +292,7 @@ impl Host {
             .map_or(self.name.clone(), |p| p.target.to_string());
         let via = url.as_ref().and_then(|p| p.via.as_ref());
         let via = via.map_or(String::new(), |v| format!(" via {v}"));
-        let host = match self.addr {
+        let host = match self.addr.or(name.parse().ok()) {
             None => match url.map(|p| p.family()) {
                 Some(model::Family::V4) => format!("{name} IPv4 (?)"),
                 Some(model::Family::V6) => format!("{name} IPv6 (?)"),
