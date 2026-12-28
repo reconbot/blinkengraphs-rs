@@ -158,6 +158,7 @@ pub struct Style {
     pub line_width: f32,
     pub fill_opacity: f32,
     pub glow: f32,
+    pub text_glow: f32,
     pub corner_radius: f32,
     pub border_width: f32,
     pub monospace: bool,
@@ -201,6 +202,7 @@ impl Style {
             line_width: num("line-width"),
             fill_opacity: num("fill-opacity"),
             glow: num("glow"),
+            text_glow: num("text-glow"),
             corner_radius: num("corner-radius"),
             border_width: num("border-width"),
             monospace: pick("font").as_str() == Some("monospace"),
@@ -522,6 +524,7 @@ mod tests {
         assert_eq!((d.line_width, d.fill_opacity, d.glow), (1.5, 0.18, 0.0));
         let h = Palette::new(Preset::Hacker, Shade::Dark, &Overrides::default()).style;
         assert!(h.monospace && h.glow > 0.0);
+        assert!(d.text_glow == 0.0 && h.text_glow > 0.0);
         let cb = Palette::new(Preset::ColorBlind, Shade::Dark, &Overrides::default()).style;
         assert_eq!(cb.stroke(Section::Memory), Stroke::Dashed);
         assert_eq!(cb.stroke(Section::Disk), Stroke::Dotted);
