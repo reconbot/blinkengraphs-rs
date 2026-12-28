@@ -311,14 +311,38 @@ fn shown(loss: f32) -> u32 {
 type M<'a> = &'a Member;
 
 /// The first of equals: role order (spec `rules/verdict.md`).
-fn loses_most<'a>(members: impl Iterator<Item = &'a M<'a>>) -> Option<M<'a>> {
-    members.copied().reduce(|a, b| {
+fn loses_most<'a>(members: impl Iterator<Item = M<'a>>) -> Option<M<'a>> {
+    members.reduce(|a, b| {
         if shown(b.stat.loss) > shown(a.stat.loss) {
             b
         } else {
             a
         }
     })
+}
+
+/// Whose loss rule 5 tells. A ping is one packet; an HTTPS check fails when any of several is
+/// late. Where ping can't speak, HTTPS does (spec `rules/verdict.md`, Whose loss rule 5 tells).
+fn teller<'a>(internet: &[M<'a>]) -> Option<M<'a>> {
+    let mut icmp = internet.iter().filter(|m| is_icmp(m)).peekable();
+    let any_icmp = icmp.peek().is_some();
+    let any_https = internet.iter().any(|m| !is_icmp(m));
+    let by_ping = any_icmp && !(any_https && icmp.all(|m| m.stat.loss >= LOSS_DOWN));
+    loses_most(internet.iter().copied().filter(|m| is_icmp(m) == by_ping))
+}
+
+/// The loss rule 5's headline tells of these members.
+pub fn told_loss(members: &[Member]) -> Option<f32> {
+    let internet: Vec<M> = members
+        .iter()
+        .filter(|m| m.role.is_internet())
+        .filter(has_answered_or_lost)
+        .collect();
+    teller(&internet).map(|m| m.stat.loss)
+}
+
+fn has_answered_or_lost(m: &M) -> bool {
+    m.stat.baseline_ms.is_some() || m.stat.loss > 0.0
 }
 
 fn is_icmp(m: &Member) -> bool {
@@ -338,18 +362,17 @@ pub fn judged<T>(
 }
 
 fn network(input: &Input, w: &mut Walk) -> Vec<Finding> {
-    let reach = |m: &M| m.stat.baseline_ms.is_some() || m.stat.loss > 0.0;
     let gateway: Vec<M> = input
         .members
         .iter()
         .filter(|m| m.role == Role::Gateway)
-        .filter(reach)
+        .filter(has_answered_or_lost)
         .collect();
     let mut internet: Vec<M> = input
         .members
         .iter()
         .filter(|m| m.role.is_internet())
-        .filter(reach)
+        .filter(has_answered_or_lost)
         .collect();
     let role = |r: Role| input.members.iter().find(|m| m.role == r);
     let mut out = Vec::new();
@@ -638,12 +661,13 @@ fn network(input: &Input, w: &mut Walk) -> Vec<Finding> {
                     "This network blocks ping; the web works".into(),
                 )
             });
-        } else if let Some(bad) = loses_most(internet.iter().filter(|m| m.stat.loss >= LOSS_WARN)) {
-            // A ping is one packet; an HTTPS check fails when any of several is late. Where ping
-            // can't speak, HTTPS does (spec `rules/verdict.md`, Whose loss rule 5 tells).
-            let by_ping = any_icmp && !(icmp_lost && any_https);
-            let teller = loses_most(internet.iter().filter(|m| is_icmp(m) == by_ping));
-            let teller = teller.unwrap_or(bad);
+        } else if let Some(bad) = loses_most(
+            internet
+                .iter()
+                .copied()
+                .filter(|m| m.stat.loss >= LOSS_WARN),
+        ) {
+            let teller = teller(&internet).unwrap_or(bad);
             // The LAN and the ISP then lose alike.
             let unseen = !vpn && (gateway.is_empty() || ignores_ping || gw_loss >= 1.0);
             let all_bad = internet.iter().all(|m| past(m.stat.loss) >= LOSS_WARN);

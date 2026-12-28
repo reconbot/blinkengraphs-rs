@@ -590,11 +590,19 @@ impl Seen {
                 "The network answers web requests with its own page.".into()
             }
             "No sign-in page" => "A test page came back unchanged.".into(),
-            "Internet works" => format!(
-                "{} lost. A fault from 5% past your router. {}",
-                self.least(Role::is_internet),
-                references(config)
-            ),
+            "Internet works" => {
+                let fires = fired(Rule::IspLoss)
+                    || self
+                        .walk
+                        .iter()
+                        .any(|s| s.outcome == Ruling::Fired && s.check == "ISP not losing packets");
+                let told = verdict::told_loss(&self.members).filter(|_| fires);
+                let lost = told.map_or_else(|| self.least(Role::is_internet), percent);
+                format!(
+                    "{lost} lost. A fault from 5% past your router. {}",
+                    references(config)
+                )
+            }
             "IPv4 and IPv6 both work" => {
                 let over = |f| self.least(move |r: Role| r.is_internet() && r.family() == f);
                 format!(
@@ -959,6 +967,43 @@ pub mod tests {
         assert_eq!(nowhere.level, Level::Unknown);
         assert_eq!(nowhere.title, "No address found for nas.local");
         assert_eq!(nowhere.note, "Your network is fine.");
+    }
+
+    #[test]
+    fn the_internet_step_tells_the_loss_its_headline_tells() {
+        let member = |role, loss| Member {
+            role,
+            probe: "icmp://1.1.1.1".parse().unwrap(),
+            stat: ProbeStat {
+                loss,
+                rtt_ms: Some(10.0),
+                baseline_ms: Some(10.0),
+                jitter_ms: None,
+            },
+        };
+        let mut s = seen("example.com", Shown::Network, &[]);
+        s.members = vec![
+            member(Role::IcmpIp4, 0.4),
+            member(Role::IcmpIp6, 0.2),
+            member(Role::HttpsIp4, 0.1),
+        ];
+        let says = |s: &Seen| s.detail("Internet works", &Config::default());
+        assert!(says(&s).starts_with("10% lost."), "{}", says(&s));
+
+        let headline = "Your provider is losing 40% of packets";
+        let rule = Some(Rule::IspLoss);
+        s.findings = vec![finding(rule, FaultDomain::Isp, Severity::Crit, headline)];
+        assert!(says(&s).starts_with("40% lost."), "{}", says(&s));
+
+        // Before it has lasted long enough to be a headline.
+        s.findings.clear();
+        s.walk = vec![Step {
+            check: "ISP not losing packets",
+            outcome: Ruling::Fired,
+            detail: String::new(),
+            reads: vec![],
+        }];
+        assert!(says(&s).starts_with("40% lost."), "{}", says(&s));
     }
 
     #[test]
