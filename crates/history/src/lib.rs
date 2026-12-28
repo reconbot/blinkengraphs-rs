@@ -744,13 +744,14 @@ impl History {
                 keys.push((l.clone(), p.clone()));
             }
         }
-        let level = match range.source() {
+        // All draws data too young for A3 from the Archives below it.
+        let levels = match range.source() {
             range::Source::Raw => return keys,
-            range::Source::A1 => 0,
-            range::Source::A2 => 1,
-            range::Source::A3 => 2,
+            range::Source::A1 => 0..1,
+            range::Source::A2 => 1..2,
+            range::Source::A3 => 0..3,
         };
-        for name in self.store.names_since(level, from) {
+        for name in levels.flat_map(|l| self.store.names_since(l, from)) {
             if let Some(Key::Probe(l, p)) = Key::from_id(&name)
                 && !keys.contains(&(l.clone(), p.clone()))
             {
@@ -798,10 +799,15 @@ impl History {
             };
             archives[level - 1] = self.archive_of(level - 1, keys, from);
             // Steps the source hasn't written are built from the Archives below.
+            // All may draw from any of them, by how old the data is.
             for l in (0..level - 1).rev() {
-                let from = self.cursors[l + 1]
-                    .unwrap_or(0)
-                    .min(now.saturating_sub(self.limits.archives[l + 1].0));
+                let from = if range == Range::All {
+                    0
+                } else {
+                    self.cursors[l + 1]
+                        .unwrap_or(0)
+                        .min(now.saturating_sub(self.limits.archives[l + 1].0))
+                };
                 archives[l] = self.archive_of(l, keys, from);
             }
         }
@@ -1600,10 +1606,37 @@ mod tests {
         let week = h.series(&key(), Range::Week, 3 * 86_400, Aggregate::Max);
         assert_eq!(week.iter().filter(|p| !p.provisional).count(), 71);
         let all = h.series(&key(), Range::All, 3 * 86_400, Aggregate::Max);
-        assert_eq!(all.len(), 3);
-        assert_eq!(all[0].value, Some(20.0));
-        assert!(all[2].provisional);
+        // Three days old, so All draws as 7d; past that, a point a day.
+        assert_eq!(all, week);
         assert_eq!(h.oldest(), Some(0));
+        for t in (3 * 86_400..9 * 86_400).step_by(60) {
+            h.record_probe(&ProbeResult {
+                probe: probe(),
+                at: t,
+                rtt_ms: Some(20.0),
+            });
+        }
+        let all = h.series(&key(), Range::All, 9 * 86_400, Aggregate::Max);
+        assert_eq!(all.len(), 9);
+        assert_eq!(all[0].value, Some(20.0));
+        assert!(all[8].provisional);
+    }
+
+    #[test]
+    fn all_draws_a_probe_first_measured_hours_ago() {
+        let mut h = History::open(None, limits());
+        let start = 40 * 3600;
+        for t in (start..start + 5 * 3600).step_by(10) {
+            h.record_probe(&ProbeResult {
+                probe: probe(),
+                at: t,
+                rtt_ms: Some(20.0),
+            });
+        }
+        let all = h.series(&key(), Range::All, start + 5 * 3600, Aggregate::Max);
+        assert!(all.len() >= 60, "{} points", all.len());
+        assert!(all.iter().all(|p| p.w == 300));
+        assert_eq!(all[0].at, start);
     }
 
     #[test]

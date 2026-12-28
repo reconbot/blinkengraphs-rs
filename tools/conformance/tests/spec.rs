@@ -1132,6 +1132,46 @@ fn history_graph_all() {
 }
 
 #[test]
+fn history_all_young() {
+    // Newer than the pinned spec until its next bump, which runs this.
+    let file = "vectors/history/all-young.json";
+    if !fs::exists(spec(file)).unwrap() {
+        return;
+    }
+    let v = load(file);
+    let probe = icmp_1111();
+    let agg = model::Aggregate::ALL
+        .into_iter()
+        .find(|a| a.label() == v["aggregate"].as_str().unwrap())
+        .unwrap();
+    for c in v["cases"].as_array().unwrap() {
+        let mut limits = limits();
+        limits.grace_s = history::archive::grace_s(v["timeout_ms"].as_u64().unwrap());
+        let mut h = history::History::open(None, limits);
+        for (at, rtt_ms) in results(&c["results"]) {
+            h.record_probe(&model::ProbeResult {
+                probe: probe.clone(),
+                at,
+                rtt_ms,
+            });
+        }
+        let now = c["now"].as_u64().unwrap();
+        h.alive(now);
+        let want = &c["expected"];
+        let what = format!("history/all-young {}", c["name"]);
+        let oldest = want["oldest"].as_u64().unwrap();
+        assert_eq!(
+            Range::drawn(oldest, now),
+            range(want["draws_as"].as_str().unwrap()),
+            "{what}"
+        );
+        let key = history::Key::Probe(None, probe.clone());
+        let got = h.series(&key, Range::All, now, agg);
+        assert_points(&got, &want["points"], &what);
+    }
+}
+
+#[test]
 fn rtt_whole_ms() {
     for c in load("vectors/rtt/whole-ms.json")["cases"]
         .as_array()
