@@ -511,7 +511,7 @@ mod tests {
     use ratatui::{Terminal, backend::TestBackend};
 
     fn state() -> State {
-        let o = super::super::parse(&[]).unwrap();
+        let o = super::super::Options::default();
         let mut st = State::new(
             &o,
             vec![
@@ -585,7 +585,7 @@ mod tests {
     fn silent_hops_in_a_row_draw_as_one_line() {
         // A documentation address (RFC 5737) has no reverse DNS name, so the label is the
         // address whatever the shared name cache has learned from other tests.
-        let o = super::super::parse(&[]).unwrap();
+        let o = super::super::Options::default();
         let mut st = State::new(&o, vec![(0, Host::new("203.0.113.1", Kind::Icmp))]);
         let hop = |a: &str, reached| Some(HopAnswer::new(a.parse().unwrap(), Some(1.0), reached));
         st.apply(Round {

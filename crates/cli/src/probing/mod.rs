@@ -1,6 +1,5 @@
 //! `blinkengraphs probe`: a live graph of each Probe's round trips, as gping draws, and the
-//! hops to it, as mtr lists them. Each is a Probe URL (spec `rules/probe.md`). The command
-//! line probes on its own; the tray needn't run.
+//! hops to it, as mtr lists them. Each is a Probe URL (spec `rules/probe.md`).
 
 pub mod log;
 pub mod stats;
@@ -38,7 +37,7 @@ pub enum Output {
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Options {
-    /// Probe URLs, canonical. Empty: the config's network Probes.
+    /// Probe URLs, canonical.
     pub hosts: Vec<String>,
     pub view: View,
     pub columns: Vec<Column>,
@@ -49,8 +48,6 @@ pub struct Options {
     pub memory: f64,
     /// A file to append every record to, after replaying it.
     pub log: Option<std::path::PathBuf>,
-    /// The log's format, when not taken from its extension; also stdout's, when piped.
-    pub log_format: Option<log::Format>,
     /// `None` chooses: the full-screen view at a console, records in a pipe.
     pub output: Option<Output>,
     /// Rounds before stopping; `None` runs until q or Ctrl+C.
@@ -67,19 +64,10 @@ impl Default for Options {
             window: 60.0,
             memory: 86_400.0,
             log: None,
-            log_format: None,
             output: None,
             count: None,
         }
     }
-}
-
-/// Defaults, then `[cli.probe]` in config.toml, then the command line.
-pub fn parse(args: &[String]) -> Result<Options, String> {
-    let config = config::Config::read(&config::dir().join("config.toml"));
-    let base =
-        settings(&config.cli.probe).map_err(|e| format!("[cli.probe] in config.toml: {e}"))?;
-    parse_over(base, args)
 }
 
 /// A Probe URL as given, in canonical form, and how it is measured. A bare host is
@@ -119,98 +107,6 @@ pub fn url(arg: &str) -> Result<(String, Kind), String> {
         }
     };
     Ok((p.to_string(), kind))
-}
-
-/// The settings, written as the flags they stand for so both read the same way.
-fn settings(s: &config::ProbeSettings) -> Result<Options, String> {
-    let mut args: Vec<String> = Vec::new();
-    for (flag, v) in [
-        ("--interval", &s.interval),
-        ("--window", &s.window),
-        ("--view", &s.view),
-        ("--memory", &s.memory),
-        ("--log", &s.log),
-        ("--log-format", &s.log_format),
-    ] {
-        if let Some(v) = v {
-            args.extend([flag.to_string(), v.clone()]);
-        }
-    }
-    let mut o = parse_over(Options::default(), &args)?;
-    o.hosts = s
-        .probes
-        .iter()
-        .map(|u| url(u).map(|(u, _)| u))
-        .collect::<Result<_, _>>()?;
-    Ok(o)
-}
-
-/// Seconds from `0.5`, `500ms`, `1s`, `2m` or `24h`.
-fn seconds(v: &str) -> Option<f64> {
-    let (n, unit) = match v.find(|c: char| c.is_ascii_alphabetic()) {
-        Some(i) => v.split_at(i),
-        None => (v, "s"),
-    };
-    let scale = match unit {
-        "ms" => 0.001,
-        "s" => 1.0,
-        "m" => 60.0,
-        "h" => 3600.0,
-        _ => return None,
-    };
-    n.parse::<f64>()
-        .ok()
-        .filter(|n| n.is_finite())
-        .map(|n| n * scale)
-}
-
-fn parse_over(mut o: Options, args: &[String]) -> Result<Options, String> {
-    let mut named = Vec::new();
-    let mut it = args.iter();
-    let secs = |v: Option<&String>, flag: &str, min: f64| {
-        v.and_then(|v| seconds(v))
-            .filter(|v| *v >= min)
-            .ok_or(format!("{flag} needs a duration, {min}s or more"))
-    };
-    while let Some(a) = it.next() {
-        match a.as_str() {
-            "--view" => {
-                o.view = match it.next().map(String::as_str) {
-                    Some("graph") => View::Graph,
-                    Some("hops") => View::Hops,
-                    Some("both") => View::Both,
-                    _ => return Err("--view is graph, hops or both".into()),
-                }
-            }
-            "--columns" => {
-                o.columns = Column::parse_list(it.next().ok_or("--columns needs a list")?)?
-            }
-            "--interval" => o.interval = Duration::from_secs_f64(secs(it.next(), a, 0.2)?),
-            "--window" => o.window = secs(it.next(), a, 5.0)?,
-            "--memory" => o.memory = secs(it.next(), a, 60.0)?,
-            "--log" => o.log = Some(it.next().ok_or("--log needs a file")?.into()),
-            "--log-format" => {
-                o.log_format = Some(log::Format::parse(
-                    it.next().ok_or("--log-format is csv or jsonl")?,
-                )?)
-            }
-            "--plain" => o.output = Some(Output::Plain),
-            "--json" => o.output = Some(Output::Records(log::Format::Jsonl)),
-            "--count" | "-c" => {
-                let n = it
-                    .next()
-                    .and_then(|n| n.parse::<u64>().ok())
-                    .filter(|n| *n > 0);
-                o.count = Some(n.ok_or("--count needs a number of rounds, 1 or more")?);
-            }
-            flag if flag.starts_with('-') => return Err(format!("unknown argument {flag}")),
-            host => named.push(url(host)?.0),
-        }
-    }
-    if !named.is_empty() {
-        o.hosts = named;
-    }
-    Ok(o)
 }
 
 /// What a round sends to each host.
@@ -520,29 +416,12 @@ pub fn start(
     rx
 }
 
-/// The Probes to run: those given, else the config's network Probes that `probe` can send.
-fn hosts(o: &Options) -> Vec<String> {
-    if !o.hosts.is_empty() {
-        return o.hosts.clone();
-    }
-    let config = config::Config::read(&config::dir().join("config.toml"));
-    let mut out: Vec<String> = Vec::new();
-    for (_, row) in config.rows() {
-        if let Ok((u, _)) = url(&row.url.to_string())
-            && !out.contains(&u)
-        {
-            out.push(u);
-        }
-    }
-    out
-}
-
 /// Replays an existing log into `hosts`, then opens it to append.
 fn open_log(o: &Options, hosts: &mut [(u64, Host)]) -> Result<Option<Sink>, String> {
     let Some(path) = &o.log else {
         return Ok(None);
     };
-    let format = log::Format::of(path, o.log_format)?;
+    let format = log::Format::of(path);
     if let Ok(f) = std::fs::File::open(path) {
         let since = epoch_ms().saturating_sub((o.memory * 1000.0) as u64);
         let targets: Vec<String> = hosts
@@ -577,12 +456,9 @@ pub fn run(o: Options) -> Result<(), String> {
     let output = o.output.unwrap_or(if std::io::stdout().is_terminal() {
         Output::Tui
     } else {
-        Output::Records(o.log_format.unwrap_or(log::Format::Jsonl))
+        Output::Records(log::Format::Jsonl)
     });
-    let names = hosts(&o);
-    if names.is_empty() && output != Output::Tui {
-        return Err("no Probes: name some, or turn on Diagnostics or a Probe Group".into());
-    }
+    let names = &o.hosts;
     let d = config::defaults::get();
     let probe = Probe {
         timeout: o
@@ -740,47 +616,6 @@ pub fn report(hosts: &[Host], columns: &[Column], hops: bool) -> String {
 mod tests {
     use super::*;
 
-    fn args(s: &str) -> Result<Options, String> {
-        parse_over(
-            Options::default(),
-            &s.split_whitespace().map(String::from).collect::<Vec<_>>(),
-        )
-    }
-
-    #[test]
-    fn parses_options() {
-        let o = args("1.1.1.1 TCP://Example.com:443 --view hops --columns loss,avg --interval 0.5 --window 120 --count 3 --json").unwrap();
-        assert_eq!(o.hosts, ["icmp://1.1.1.1", "tcp://example.com:443"]);
-        assert_eq!(o.view, View::Hops);
-        assert_eq!(o.columns, [Column::Loss, Column::Avg]);
-        assert_eq!(o.interval, Duration::from_millis(500));
-        assert_eq!(o.window, 120.0);
-        assert_eq!(o.count, Some(3));
-        assert_eq!(o.output, Some(Output::Records(log::Format::Jsonl)));
-        let d = args("").unwrap();
-        assert!(d.hosts.is_empty());
-        assert_eq!((d.view, d.output), (View::Both, None));
-        assert!(args("--tcp 443").is_err(), "the URL names the kind");
-        assert!(args("cpu://").is_err());
-        assert_eq!(
-            args("trace://1.1.1.1?via=Wi-Fi tcp://1.1.1.1:443?via=Wi-Fi")
-                .unwrap()
-                .hosts,
-            ["icmp://1.1.1.1?via=Wi-Fi", "tcp://1.1.1.1:443?via=Wi-Fi"]
-        );
-        assert!(args("https://1.1.1.1?via=Wi-Fi").is_err());
-        assert!(args("--interval 0.01").is_err());
-        assert!(args("--view table").is_err());
-        assert!(args("--count 0").is_err());
-        assert!(args("--frobnicate").is_err());
-        let l = args("--log probe.csv --log-format jsonl --memory 12h").unwrap();
-        assert_eq!(l.log.as_deref(), Some(std::path::Path::new("probe.csv")));
-        assert_eq!(l.log_format, Some(log::Format::Jsonl));
-        assert_eq!(l.memory, 43_200.0);
-        assert!(args("--log-format xml").is_err());
-        assert_eq!(args("").unwrap().memory, 86_400.0, "a day by default");
-    }
-
     #[test]
     fn a_probe_whose_adapter_is_not_up_sends_nothing() {
         let p = Probe {
@@ -794,40 +629,6 @@ mod tests {
         let r = probe_once(&t, name, Kind::Icmp, &p, &[]);
         assert_eq!(r.no_route.as_deref(), Some("Ethernet is not connected"));
         assert_eq!((r.addr, r.path), (None, None));
-    }
-
-    #[test]
-    fn the_command_line_overrides_the_settings_which_override_the_defaults() {
-        let s = config::ProbeSettings {
-            probes: vec!["gateway".into(), "https://example.com".into()],
-            interval: Some("500ms".into()),
-            window: Some("2m".into()),
-            memory: Some("1h".into()),
-            ..Default::default()
-        };
-        let o = settings(&s).unwrap();
-        assert_eq!(o.hosts, ["icmp://gateway", "https://example.com/"]);
-        assert_eq!(o.interval, Duration::from_millis(500));
-        assert_eq!(o.window, 120.0);
-        assert_eq!(o.view, View::Both, "unset keeps the default");
-        assert_eq!(o.memory, 3600.0);
-        let a = |s: &str| s.split_whitespace().map(String::from).collect::<Vec<_>>();
-        let o = parse_over(o, &a("1.1.1.1 --interval 2s")).unwrap();
-        assert_eq!(
-            o.hosts,
-            ["icmp://1.1.1.1"],
-            "named Probes replace the settings'"
-        );
-        assert_eq!(o.interval, Duration::from_secs(2));
-        assert_eq!(o.window, 120.0);
-        let bad = config::ProbeSettings {
-            interval: Some("soon".into()),
-            ..s
-        };
-        assert!(settings(&bad).is_err());
-        assert_eq!(seconds("24h"), Some(86400.0));
-        assert_eq!(seconds("0.5"), Some(0.5));
-        assert_eq!(seconds("3d"), None);
     }
 
     #[test]

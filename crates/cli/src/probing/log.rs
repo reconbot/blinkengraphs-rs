@@ -19,30 +19,13 @@ pub enum Format {
 }
 
 impl Format {
-    pub fn parse(s: &str) -> Result<Format, String> {
-        match s {
-            "csv" => Ok(Format::Csv),
-            "jsonl" => Ok(Format::Jsonl),
-            _ => Err(format!("{s}: the log format is csv or jsonl")),
-        }
-    }
-
-    /// `flag` if given, else the file's extension.
-    pub fn of(path: &Path, flag: Option<Format>) -> Result<Format, String> {
-        if let Some(f) = flag {
-            return Ok(f);
-        }
-        match path
-            .extension()
-            .and_then(|e| e.to_str())
-            .map(str::to_ascii_lowercase)
-        {
-            Some(e) if e == "csv" => Ok(Format::Csv),
-            Some(e) if ["jsonl", "ndjson", "json"].contains(&e.as_str()) => Ok(Format::Jsonl),
-            _ => Err(format!(
-                "{}: name it .csv or .jsonl, or give --log-format",
-                path.display()
-            )),
+    /// CSV where the name ends in `.csv`, else JSON Lines (spec `rules/cli.md`).
+    pub fn of(path: &Path) -> Format {
+        let ext = path.extension().unwrap_or_default();
+        if ext.eq_ignore_ascii_case("csv") {
+            Format::Csv
+        } else {
+            Format::Jsonl
         }
     }
 }
@@ -722,9 +705,9 @@ mod tests {
     #[test]
     fn the_format_comes_from_the_flag_or_the_extension() {
         let p = Path::new;
-        assert_eq!(Format::of(p("a.CSV"), None), Ok(Format::Csv));
-        assert_eq!(Format::of(p("a.ndjson"), None), Ok(Format::Jsonl));
-        assert_eq!(Format::of(p("a.log"), Some(Format::Csv)), Ok(Format::Csv));
-        assert!(Format::of(p("a.log"), None).is_err());
+        assert_eq!(Format::of(p("a.CSV")), Format::Csv);
+        assert_eq!(Format::of(p("a.ndjson")), Format::Jsonl);
+        assert_eq!(Format::of(p("a.log")), Format::Jsonl);
+        assert_eq!(Format::of(p("a")), Format::Jsonl);
     }
 }

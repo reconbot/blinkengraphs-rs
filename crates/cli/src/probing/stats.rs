@@ -88,23 +88,6 @@ impl Column {
         &[Column::Loss, Column::Avg, Column::Jitter],
     ];
 
-    pub fn parse_list(s: &str) -> Result<Vec<Column>, String> {
-        s.split(',')
-            .map(|c| match c.trim() {
-                "loss" => Ok(Column::Loss),
-                "sent" => Ok(Column::Sent),
-                "last" => Ok(Column::Last),
-                "avg" => Ok(Column::Avg),
-                "best" => Ok(Column::Best),
-                "worst" => Ok(Column::Worst),
-                "jitter" => Ok(Column::Jitter),
-                other => Err(format!(
-                    "{other}: columns are loss, sent, last, avg, best, worst, jitter"
-                )),
-            })
-            .collect()
-    }
-
     pub fn title(self) -> &'static str {
         match self {
             Column::Loss => "Loss%",
@@ -431,12 +414,7 @@ mod tests {
     }
 
     #[test]
-    fn columns_parse_and_format() {
-        assert_eq!(
-            Column::parse_list("loss,avg, jitter"),
-            Ok(vec![Column::Loss, Column::Avg, Column::Jitter])
-        );
-        assert!(Column::parse_list("loss,median").is_err());
+    fn columns_format() {
         let mut s = Stats::default();
         s.add(None);
         assert_eq!(Column::Loss.cell(&s), "100.0");

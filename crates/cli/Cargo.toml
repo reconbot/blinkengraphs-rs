@@ -7,7 +7,6 @@ publish = false
 
 [dependencies]
 model.workspace = true
-ipc.workspace = true
 config.workspace = true
 history.workspace = true
 probe.workspace = true
