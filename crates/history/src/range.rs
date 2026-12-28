@@ -34,7 +34,7 @@ impl Range {
         Range::All,
     ];
 
-    /// The fixed span; All runs from the oldest A3 Row to now.
+    /// The fixed span; All runs from the oldest data to now.
     pub fn span_s(self) -> Option<u64> {
         Some(match self {
             Range::Min1 => 60,
@@ -46,6 +46,14 @@ impl Range {
         })
     }
 
+    /// The range All draws as: the shortest that reaches back to `oldest`, or itself past 7d.
+    pub fn drawn(oldest: u64, now: u64) -> Range {
+        Self::ALL
+            .into_iter()
+            .find(|r| r.span_s().is_none_or(|s| now.saturating_sub(oldest) <= s))
+            .unwrap_or(Range::All)
+    }
+
     pub fn source(self) -> Source {
         match self {
             Range::Min1 | Range::Min15 | Range::Hour => Source::Raw,
@@ -55,7 +63,7 @@ impl Range {
         }
     }
 
-    /// The point width; All's is this times `k`.
+    /// The point width; All's, past 7d, is this times `k`.
     pub fn width_s(self) -> u64 {
         match self {
             Range::Min1 => 1,
@@ -101,6 +109,26 @@ pub struct Sources<'a> {
     pub g: u64,
 }
 
+impl Sources<'_> {
+    /// When the data starts, as finely as Raw and the Archives still tell: a daily Row starts at
+    /// midnight, however late in the day its first result came.
+    pub fn oldest(&self) -> Option<u64> {
+        let archives = self.archives.iter().rev();
+        let starts = archives
+            .map(|a| (a.rows.first().map(|r| r.0), a.step))
+            .chain([(self.raw.iter().map(|r| r.0).min(), 1)]);
+        let mut found: Option<(u64, u64)> = None;
+        for (at, step) in starts {
+            if let Some(at) = at
+                && found.is_none_or(|(f, s)| at < f + s)
+            {
+                found = Some((at, step));
+            }
+        }
+        found.map(|f| f.0)
+    }
+}
+
 /// The All range's points span `k` days, so it draws at most 240.
 pub fn all_k(oldest_a3: u64, now: u64) -> u64 {
     let rows = (now / 86_400).saturating_sub(oldest_a3 / 86_400) + 1;
@@ -109,13 +137,16 @@ pub fn all_k(oldest_a3: u64, now: u64) -> u64 {
 
 /// The points of `range` at `now`, ascending.
 pub fn graph(range: Range, now: u64, src: &Sources, agg: Aggregate) -> Vec<GraphPoint> {
-    let (w, from) = match range.span_s() {
-        Some(span) => (range.width_s(), now.saturating_sub(span)),
+    let (range, w, from) = match range.span_s() {
+        Some(span) => (range, range.width_s(), now.saturating_sub(span)),
         None => {
-            let Some(oldest) = src.archives[2].rows.first().map(|r| r.0) else {
+            let Some(oldest) = src.oldest() else {
                 return vec![];
             };
-            (86_400 * all_k(oldest, now), oldest)
+            match Range::drawn(oldest, now) {
+                Range::All => (Range::All, 86_400 * all_k(oldest, now), oldest),
+                short => (short, short.width_s(), oldest),
+            }
         }
     };
     let level = match range.source() {
