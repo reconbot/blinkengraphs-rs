@@ -13,6 +13,7 @@ use lookups::{
     headline::{self, Headline, Level},
     listed,
     mail::Route,
+    names::CertificateNames,
     registration::{OwnerReading, Reading as Registration},
     resolvers::{Difference, Dnssec, Forward, NameServer, RegistryMismatch, Spread, SpreadOutcome},
 };
@@ -23,6 +24,8 @@ use wire::{certificate as tls, dns, registry, web};
 
 /// How many of a list a line names.
 const LISTED: usize = 12;
+/// How many certificate names are printed; a domain can have thousands.
+const NAMES: usize = 50;
 
 /// What was found; a part not looked up is `None`.
 #[derive(Default)]
@@ -43,6 +46,8 @@ pub struct Domain {
     pub route: Option<Route>,
     pub mail: Option<MailHost>,
     pub page: Option<web::FrontPage>,
+    /// `None` inside when the index didn't answer.
+    pub names: Option<Option<CertificateNames>>,
     /// The zone's own, then those of `host` where it is another name.
     pub records: Option<Vec<(String, RecordType, Answer)>>,
 }
@@ -73,6 +78,7 @@ impl Domain {
             let certificate = s.spawn(|| tls::read(host, port));
             let page = s.spawn(|| web::front_page(host, port));
             let headers = s.spawn(|| web::headers(host, port));
+            let names = s.spawn(|| web::certificate_names(zone));
             let mail = s.spawn(|| mail(zone));
             let servers = s.spawn(|| {
                 let names = name_servers(zone);
@@ -103,6 +109,7 @@ impl Domain {
             d.dnssec = Some(dnssec.join().unwrap());
             d.certificate = Some(certificate.join().unwrap());
             d.page = Some(page.join().unwrap());
+            d.names = Some(names.join().unwrap());
             let (route, mail) = mail.join().unwrap();
             (d.route, d.mail) = (Some(route), mail);
             let (servers, spread) = servers.join().unwrap();
@@ -215,6 +222,9 @@ impl Domain {
             });
             add("records", Some(all.collect()));
         }
+        let names = self.names.as_ref();
+        let names = names.map(|n| n.as_ref().map_or_else(unanswered, |n| json!(n)));
+        out.extend(names.map(|n| ("certificate_names".to_string(), n)));
         out
     }
 
@@ -235,6 +245,9 @@ impl Domain {
         self.name_servers(page);
         self.spread(page);
         self.records(page);
+        if let Some(names) = &self.names {
+            certificate_names(page, names.as_ref());
+        }
     }
 
     fn who(&self, page: &mut Page) {
@@ -423,6 +436,35 @@ impl Domain {
             page.fact(&mode::spelled(kind).to_uppercase(), &values);
         }
     }
+}
+
+fn certificate_names(page: &mut Page, found: Option<&CertificateNames>) {
+    page.part("Certificate names");
+    let Some(CertificateNames { names, more }) = found else {
+        page.note("The certificate index didn't answer.");
+        return;
+    };
+    if names.is_empty() {
+        page.note("None were found.");
+    }
+    for n in names.iter().take(NAMES) {
+        let by = [&n.organization, &n.issuer]
+            .into_iter()
+            .find(|i| !i.is_empty());
+        let by = by.map_or(String::new(), |i| format!("{i}, "));
+        page.item(&n.name, &format!("{by}until {}", n.expires));
+    }
+    let (count, left) = (names.len(), names.len().saturating_sub(NAMES));
+    match (left, more) {
+        (0, false) => {}
+        (_, false) => page.note(&format!("And {left} more of {count}; --json has them.")),
+        (_, true) => page.note(&format!(
+            "And more: these are the first of {count} read, which --json has, and there are others."
+        )),
+    }
+    page.note(
+        "From public certificates. The list isn't complete, and a name here may not be in use.",
+    );
 }
 
 fn name_servers(zone: &str) -> Vec<String> {

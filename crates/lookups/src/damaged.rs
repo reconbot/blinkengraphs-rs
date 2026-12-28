@@ -131,6 +131,28 @@ fn replies_in_text() {
     });
 }
 
+#[test]
+fn certificate_index() {
+    let vectors = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../spec/vectors/certificate-names/"
+    );
+    let read = |name: &str| std::fs::read(format!("{vectors}{name}")).unwrap();
+    for (file, domain, times) in [("recent", "wide.test", 5_000), ("main", "big.example", 300)] {
+        let list = format!(r#"{{"indexes":[{{"path":"{file}"}}]}}"#);
+        each_damaged(times, &read(&format!("indexes/{file}.ctn")), |m| {
+            names::search(domain, 2, &|path, range| {
+                let Some(range) = range else {
+                    assert_eq!(path, "current.json");
+                    return Some(list.clone().into_bytes());
+                };
+                let end = m.len().min(range.end as usize);
+                Some(m[end.min(range.start as usize)..end].to_vec())
+            });
+        });
+    }
+}
+
 /// Each made to be slow, or deep.
 #[test]
 fn hostile_pages_and_logos() {

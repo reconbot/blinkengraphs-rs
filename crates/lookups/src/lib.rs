@@ -20,6 +20,7 @@ pub mod headline;
 pub mod logo;
 pub mod mail;
 pub mod mark;
+pub mod names;
 pub mod policy;
 pub mod recog;
 pub mod registration;

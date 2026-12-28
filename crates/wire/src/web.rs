@@ -4,10 +4,16 @@ use crate::{
     ms, tcp,
     tls::{self, Trust},
 };
-use lookups::{Checks, built_with, policy::Failure, web::WebReply};
+use lookups::{
+    Checks, built_with,
+    names::{self, CertificateNames},
+    policy::Failure,
+    web::WebReply,
+};
 use std::{
     collections::HashMap,
     io::{Read, Write},
+    ops::Range,
     time::{Duration, Instant},
 };
 
@@ -103,7 +109,7 @@ fn escaped(path: &str) -> String {
 }
 
 /// How to ask.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 pub struct Get {
     /// For the headers alone.
     pub head: bool,
@@ -113,6 +119,8 @@ pub struct Get {
     pub redirects: usize,
     /// Whether `http` will do.
     pub plain: bool,
+    /// Only these bytes of it; a server that gives anything else has failed.
+    pub range: Option<Range<u64>>,
     /// For all of it, redirects included.
     pub within: Duration,
 }
@@ -124,6 +132,7 @@ impl Default for Get {
             limit: Checks::get().limits.file_bytes,
             redirects: 0,
             plain: false,
+            range: None,
             within: ms(Checks::get().timeouts_ms.web),
         }
     }
@@ -149,10 +158,14 @@ impl Get {
     pub fn file(&self, url: &str) -> Result<Vec<u8>, Failure> {
         let (reply, _) = self.get(url)?;
         match reply {
-            r if r.status != 200 => Err(Failure::Status(r.status)),
+            r if r.status != self.good() => Err(Failure::Status(r.status)),
             r if r.is_cut => Err(Failure::Invalid),
             r => Ok(r.body),
         }
+    }
+
+    fn good(&self) -> u16 {
+        if self.range.is_some() { 206 } else { 200 }
     }
 
     fn once(&self, url: &Url, ends: Instant) -> Result<WebReply, Failure> {
@@ -163,9 +176,12 @@ impl Get {
         let first = ends.min(Instant::now() + Duration::from_secs(8));
         let port = url.port.unwrap_or(if url.tls { 443 } else { 80 });
         let line = tcp::connect(&url.host, port, first).map_err(|_| Failure::Unreachable)?;
+        let range = self.range.as_ref().map_or(String::new(), |r| {
+            format!("Range: bytes={}-{}\r\n", r.start, r.end.saturating_sub(1))
+        });
         let request = format!(
             "{} {} HTTP/1.1\r\nHost: {}\r\nUser-Agent: blinkengraphs\r\nAccept: */*\r\n\
-             Accept-Language: en\r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n",
+             Accept-Language: en\r\nAccept-Encoding: identity\r\n{range}Connection: close\r\n\r\n",
             if self.head { "HEAD" } else { "GET" },
             url.path,
             url.authority()
@@ -180,7 +196,7 @@ impl Get {
         self.exchange(line, &request, |line| line.sock.ends = ends)
     }
 
-    /// The body of anything but a 200 is left unread.
+    /// The body of anything but what was asked for is left unread.
     fn exchange<S: Read + Write>(
         &self,
         mut line: S,
@@ -202,7 +218,7 @@ impl Get {
                 Ok(n) => &buffer[..n],
             };
             reply.append(taken).map_err(|_| Failure::Unreachable)?;
-            if reply.is_complete || reply.has_headers && reply.status != 200 {
+            if reply.is_complete || reply.has_headers && reply.status != self.good() {
                 return Ok(reply);
             }
             if reply.has_headers {
@@ -289,6 +305,21 @@ pub fn policy(url: &str) -> Result<String, Failure> {
     Ok(String::from_utf8_lossy(&file).into_owned())
 }
 
+/// The hostnames under a domain that public certificates name. `None` when the index didn't answer.
+pub fn certificate_names(domain: &str) -> Option<CertificateNames> {
+    let index = &Checks::get().certificate_names;
+    names::search(domain, index.blocks, &|path, range| {
+        let limit = range.as_ref().map_or(65_536, |r| r.end - r.start);
+        let get = Get {
+            // One more, since a body that reaches its limit counts as cut.
+            limit: usize::try_from(limit).ok()? + 1,
+            range,
+            ..Get::default()
+        };
+        get.file(&format!("{}{path}", index.url)).ok()
+    })
+}
+
 /// Up to the most a file may be, so a small one can't fill the memory.
 pub(crate) fn unzip(data: &[u8]) -> Option<Vec<u8>> {
     let limit = Checks::get().limits.file_bytes as u64;
@@ -359,6 +390,7 @@ mod tests {
             limit: 8,
             within: Duration::from_secs(3),
             head: false,
+            range: None,
         };
         let file = |says| {
             get.file(&server(says))
@@ -380,8 +412,17 @@ mod tests {
         // Plain HTTP is asked for by name.
         let strict = Get {
             plain: false,
-            ..get
+            ..get.clone()
         };
         assert!(strict.file(&server(vec![])).is_err());
+        // The whole file, where a part was asked for, could be gigabytes.
+        let part = Get {
+            range: Some(2..4),
+            ..get
+        };
+        let partial = "HTTP/1.1 206 Partial Content\r\nContent-Length: 2\r\n\r\nok";
+        assert_eq!(part.file(&server(vec![partial])).unwrap(), b"ok");
+        let all = part.file(&server(vec![whole]));
+        assert!(matches!(all, Err(Failure::Status(200))));
     }
 }
