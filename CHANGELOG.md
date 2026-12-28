@@ -1,5 +1,20 @@
 # Changelog
 
+## [5.0.0](https://github.com/reconbot/blinkengraphs-rs/compare/v4.1.0...v5.0.0) (2026-12-28)
+
+
+### ⚠ BREAKING CHANGES
+
+* Verdict headlines are reworded, `Config::scheduled` lists each Internet role twice, and `verdict::path::Stat::loss` is optional.
+
+### Features
+
+* All draws as the shortest range that reaches the oldest data ([#22](https://github.com/reconbot/blinkengraphs-rs/issues/22)) ([1ac0c6a](https://github.com/reconbot/blinkengraphs-rs/commit/1ac0c6a78c7da5c90358f3997cfac752102148e9))
+* spec 16, one plain Verdict judged by two hosts ([#23](https://github.com/reconbot/blinkengraphs-rs/issues/23)) ([4a05ae1](https://github.com/reconbot/blinkengraphs-rs/commit/4a05ae102d92944f6e068de46ebe4ee99f8c3a41))
+* the domain and services lookups, tested against the spec's vectors ([#28](https://github.com/reconbot/blinkengraphs-rs/issues/28)) ([9e6a521](https://github.com/reconbot/blinkengraphs-rs/commit/9e6a521f47e37cd25aa52fcc60b7101b0dae0b9b))
+* the email and name server lookups, tested against the spec's vectors ([#27](https://github.com/reconbot/blinkengraphs-rs/issues/27)) ([9820f13](https://github.com/reconbot/blinkengraphs-rs/commit/9820f13398399100ded18b79284586b06f99ff2d))
+* the target rules, tested against the spec's vectors ([#26](https://github.com/reconbot/blinkengraphs-rs/issues/26)) ([93c4253](https://github.com/reconbot/blinkengraphs-rs/commit/93c42531fa3d0981f674feefcf26a09ae397c07a))
+
 ## [4.1.0](https://github.com/reconbot/blinkengraphs-rs/compare/v4.0.3...v4.1.0) (2026-12-28)
 
 
