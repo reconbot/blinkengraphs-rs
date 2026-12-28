@@ -204,6 +204,7 @@ dependencies = [
  "records",
  "render",
  "serde_json",
+ "target",
  "verdict",
 ]
 
@@ -1326,6 +1327,17 @@ dependencies = [
  "proc-macro2",
  "quote",
  "unicode-ident",
+]
+
+[[package]]
+name = "target"
+version = "4.1.0"
+dependencies = [
+ "config",
+ "model",
+ "serde",
+ "serde_json",
+ "verdict",
 ]
 
 [[package]]

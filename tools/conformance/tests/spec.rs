@@ -1413,10 +1413,16 @@ fn reference_hosts() {
         .as_array()
         .unwrap()
     {
-        // A Monitor App has no Chosen Target.
-        if !c["chosen_target"].is_null() {
-            continue;
-        }
+        d.chosen = c["chosen_target"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(|h| {
+                let h = h.as_str().unwrap();
+                h.parse()
+                    .map_or(model::Target::Name(h.into()), model::Target::Addr)
+            })
+            .collect();
         let role: Role = serde_json::from_value(c["role"].clone()).unwrap();
         d.member_mut(role).row.url = c["url"].as_str().unwrap().parse().unwrap();
         let got: Vec<String> = d
@@ -1437,5 +1443,152 @@ fn reference_hosts() {
             "{}",
             c["description"]
         );
+    }
+}
+
+#[test]
+fn chosen_target() {
+    for c in load("vectors/target/read.json")["cases"]
+        .as_array()
+        .unwrap()
+    {
+        let text = c["text"].as_str().unwrap();
+        let got = target::Chosen::read(text);
+        if let Some(t) = &got {
+            assert_eq!(target::Chosen::read(&t.text()).as_ref(), Some(t), "{text}");
+        }
+        let got = got.map_or(Value::Null, |t| {
+            json!({
+                "host": t.host.to_string(),
+                "port": t.port,
+                "scheme": t.web.map(target::Web::word),
+                "name": t.name(),
+                "text": t.text(),
+                "local": t.is_local(),
+            })
+        });
+        assert_eq!(got, c["expected"], "{text}");
+    }
+}
+
+fn plan(v: &Value, text: &str) -> target::Plan {
+    let o = &v["options"];
+    let options = target::Options {
+        via: o["via"].as_str().map(str::to_string),
+        interval_ms: o["interval_ms"].as_u64().unwrap_or(1000),
+        ip_version: match o["ip_version"].as_str() {
+            Some("ip4") => target::IpVersion::V4,
+            Some("ip6") => target::IpVersion::V6,
+            _ => target::IpVersion::Both,
+        },
+        off: o["off"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(|c| match c.as_str().unwrap() {
+                "ping" => target::Check::Ping,
+                "web" => target::Check::Web,
+                "dns" => target::Check::Dns,
+                "port" => target::Check::Port,
+                other => panic!("check {other}"),
+            })
+            .collect(),
+        port: o["port"].as_u64().map(|p| p as u16),
+    };
+    target::Plan::new(
+        target::Chosen::read(text).unwrap(),
+        &options,
+        config::Config::default(),
+    )
+}
+
+#[test]
+fn target_checks() {
+    for (name, v) in vectors("target-checks") {
+        let p = plan(&v, v["target"].as_str().unwrap());
+        let d = &p.config.diagnostics;
+        let references: serde_json::Map<String, Value> = d
+            .members
+            .iter()
+            .filter(|m| m.role.is_internet() && m.row.enabled())
+            .map(|m| {
+                let urls: Vec<String> = d.standing(m).iter().map(|r| r.url.to_string()).collect();
+                let role = json!(m.role).as_str().unwrap().to_string();
+                (role, json!(urls))
+            })
+            .collect();
+        let checks: Vec<Value> = p
+            .items
+            .iter()
+            .map(|i| json!({"label": i.label, "url": i.probe.to_string()}))
+            .collect();
+        let traces: Vec<String> = p.traces.iter().map(Probe::to_string).collect();
+        assert_eq!(
+            json!({
+                "checks": checks,
+                "traces": traces,
+                "reference_hosts": references,
+                "diagnostics_via": d.via,
+            }),
+            v["expected"],
+            "target-checks/{name}"
+        );
+        // Every URL is as a person's own would be read.
+        for u in p.items.iter().map(|i| &i.probe).chain(&p.traces) {
+            assert_eq!(u.to_string().parse::<Probe>().as_ref(), Ok(u));
+        }
+    }
+}
+
+#[test]
+fn target_verdict() {
+    use target::{NotSent, Reading, Shown, Standing};
+    for (name, v) in vectors("target-verdict") {
+        let t = verdict::Timing {
+            sustain_s: v["sustain_s"].as_f64().unwrap(),
+            hold_s: v["hold_s"].as_f64().unwrap(),
+        };
+        let mut judge = target::Judge::default();
+        for step in v["steps"].as_array().unwrap() {
+            let text = step["target"].as_str().or(v["target"].as_str()).unwrap();
+            let p = plan(&v, text);
+            let checks = step["checks"].as_object().unwrap();
+            assert_eq!(checks.len(), p.items.len(), "target-verdict/{name}");
+            let reading = Reading::new(&p, |probe| {
+                let label = &p.items.iter().find(|i| i.probe == *probe).unwrap().label;
+                match checks[label].as_str() {
+                    Some("waiting") => Standing::Waiting,
+                    Some("denied") => Standing::NotSent(NotSent::Denied),
+                    Some("unresolved") => Standing::NotSent(NotSent::Unresolved),
+                    Some("unreachable") => Standing::NotSent(NotSent::Unreachable),
+                    Some(other) => panic!("target-verdict/{name}: {other}"),
+                    None => Standing::Measured(stat(&checks[label])),
+                }
+            });
+            let state = match step["state"].as_str() {
+                None | Some("Judged") => verdict::State::Judged,
+                Some("Paused") => verdict::State::Paused,
+                Some(other) => panic!("target-verdict/{name}: {other}"),
+            };
+            let network: Vec<verdict::Finding> = step["network"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|f| verdict::Finding {
+                    rule: serde_json::from_value(f["rule"].clone()).unwrap(),
+                    domain: serde_json::from_value(f["domain"].clone()).unwrap(),
+                    severity: serde_json::from_value(f["severity"].clone()).unwrap(),
+                    headline: f["headline"].as_str().unwrap().into(),
+                })
+                .collect();
+            let at = step["at"].as_f64().unwrap();
+            let got = match judge.judge(at, &reading, &state, &network, t) {
+                Shown::Network => json!({"shows": "network"}),
+                Shown::Waiting => json!({"shows": "waiting"}),
+                Shown::Fine => json!({"shows": "fine"}),
+                Shown::Fault(f) => json!({"shows": "fault", "finding": f}),
+            };
+            assert_eq!(got, step["expected"], "target-verdict/{name} at {at}");
+        }
     }
 }

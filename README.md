@@ -16,6 +16,7 @@ This repository is for developers. It implements the [spec](https://github.com/r
 | `config`, `palette` | Settings, the spec's defaults and the Themes |
 | `probe` | ICMP, TCP, DNS and HTTPS Probes, Hop Traces and their schedule |
 | `collect`, `netdev` | CPU, memory, disk and network counters; Linux interfaces and routes |
+| `target` | The Chosen Target: reading one, the Probes it takes, and its fault beside the Verdict |
 | `engine` | Measures, keeps History and reaches the Verdict |
 | `meters`, `render` | What each Meter and `status` show, and Meters drawn to pixels |
 | `ipc` | What the Windows command line and tray say to each other, and the Status both platforms print |

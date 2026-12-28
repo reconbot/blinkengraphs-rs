@@ -21,6 +21,7 @@ probe = { path = "crates/probe" }
 netdev = { path = "crates/netdev" }
 meters = { path = "crates/meters" }
 engine = { path = "crates/engine" }
+target = { path = "crates/target" }
 ipc = { path = "crates/ipc" }
 tiny-skia = "0.11"
 serde = { version = "1", features = ["derive"] }
