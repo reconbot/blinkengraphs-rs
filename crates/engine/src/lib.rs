@@ -353,7 +353,7 @@ fn evidence(h: &History, c: &Config, links: &[model::Link], from: f64, now: u64)
     })
 }
 
-/// The Path for what History holds at `now`, through the members the Verdict reads; `None` while
+/// The Path for what History holds at `now`, through Diagnostics' members; `None` while
 /// Diagnostics is off or no Internet member has stats (spec `rules/path.md`).
 pub fn path(
     h: &History,
@@ -365,7 +365,8 @@ pub fn path(
     if !d.enabled {
         return None;
     }
-    let (members, _) = verdict_members(h, c, links, now);
+    // The Path stays with each member's own host.
+    let (members, _) = members(h, c, links, now, |m| vec![m.row.clone()]);
     let tables: Vec<_> = d
         .members
         .iter()
@@ -393,14 +394,25 @@ fn carrier(links: &[model::Link]) -> Option<&model::LinkId> {
 }
 
 /// The network members with stats on the followed Link, in role order, and whether that Link
-/// is a VPN tunnel. A tunnel has no Gateway of its own, so the Gateway member's stats are
-/// those of the Link carrying it: the first active Link that is not a tunnel (spec
-/// `rules/verdict.md`, Input).
+/// is a VPN tunnel. An Internet member is the host standing for it that loses least (spec
+/// `rules/probe-group.md`, Reference Hosts). A tunnel has no Gateway of its own, so the Gateway
+/// member's stats are those of the Link carrying it: the first active Link that is not a tunnel
+/// (spec `rules/verdict.md`, Input).
 pub fn verdict_members(
     h: &History,
     c: &Config,
     links: &[model::Link],
     now: u64,
+) -> (Vec<verdict::Member>, bool) {
+    members(h, c, links, now, |m| c.diagnostics.standing(m))
+}
+
+fn members(
+    h: &History,
+    c: &Config,
+    links: &[model::Link],
+    now: u64,
+    standing: impl Fn(&config::Member) -> Vec<config::Row>,
 ) -> (Vec<verdict::Member>, bool) {
     let tunnel = h
         .followed()
@@ -408,21 +420,25 @@ pub fn verdict_members(
         .is_some_and(|l| l.kind == model::LinkKind::Vpn);
     let carrier = carrier(links).filter(|_| tunnel);
     let d = &c.diagnostics;
+    let read = |m: &config::Member, r: config::Row| {
+        let probe = r.url.with_via(d.via());
+        let stat = match carrier {
+            Some(c) if m.role == Role::Gateway => h.now_on(Some(c), &probe, now),
+            _ => h.now(&probe, now),
+        }?;
+        Some(verdict::Member {
+            role: m.role,
+            probe,
+            stat,
+        })
+    };
     let members = d
         .members
         .iter()
         .filter(|m| m.row.enabled() && !m.row.url.is_local())
         .filter_map(|m| {
-            let probe = m.row.url.clone().with_via(d.via());
-            let stat = match carrier {
-                Some(c) if m.role == Role::Gateway => h.now_on(Some(c), &probe, now),
-                _ => h.now(&probe, now),
-            }?;
-            Some(verdict::Member {
-                role: m.role,
-                probe,
-                stat,
-            })
+            let hosts = standing(m).into_iter().filter_map(|r| read(m, r));
+            verdict::judged(hosts, |h| Some(h.stat.loss))
         })
         .collect();
     (members, tunnel)

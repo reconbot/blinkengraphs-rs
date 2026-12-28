@@ -307,6 +307,22 @@ fn shown(loss: f32) -> u32 {
 
 type M<'a> = &'a Member;
 
+fn is_icmp(m: &Member) -> bool {
+    matches!(m.role, Role::IcmpIp4 | Role::IcmpIp6)
+}
+
+/// Of the hosts that stand for an Internet member, the one the Verdict reads: it loses least, the
+/// first of equals. One without stats doesn't stand (spec `rules/probe-group.md`, Reference Hosts).
+pub fn judged<T>(
+    standing: impl IntoIterator<Item = T>,
+    loss: impl Fn(&T) -> Option<f32>,
+) -> Option<T> {
+    standing
+        .into_iter()
+        .filter(|h| loss(h).is_some())
+        .reduce(|a, b| if loss(&b) < loss(&a) { b } else { a })
+}
+
 fn network(input: &Input, w: &mut Walk) -> Vec<Finding> {
     let reach = |m: &M| m.stat.baseline_ms.is_some() || m.stat.loss > 0.0;
     let gateway: Vec<M> = input
@@ -328,7 +344,21 @@ fn network(input: &Input, w: &mut Walk) -> Vec<Finding> {
     let best = |ps: &[M]| ps.iter().map(|m| m.stat.loss).fold(1.0f32, f32::min);
     let gw_loss = worst(&gateway);
     let mut net_best = best(&internet);
-    let unstable = gw_loss >= LOSS_WARN;
+    // Pings through the Gateway arrive, so it only ignores its own (spec `rules/verdict.md`, A
+    // Gateway that ignores ping).
+    let ignores_ping = {
+        let icmp: Vec<M> = internet.iter().copied().filter(|m| is_icmp(m)).collect();
+        let https: Vec<M> = internet.iter().copied().filter(|m| !is_icmp(m)).collect();
+        let filtered = best(&icmp) >= LOSS_DOWN && https.iter().any(|m| m.stat.loss < LOSS_WARN);
+        // HTTPS resends what is lost, so it speaks only where ping can't.
+        let far = best(if icmp.is_empty() || filtered {
+            &https
+        } else {
+            &icmp
+        });
+        (gw_loss >= 1.0 && net_best < LOSS_DOWN) || far < LOSS_WARN.min(gw_loss / 2.0)
+    };
+    let unstable = gw_loss >= LOSS_WARN && !ignores_ping;
     // spec `rules/verdict.md`, Loss past the Gateway.
     let past = |loss: f32| {
         if unstable && gw_loss < 1.0 {
@@ -361,7 +391,7 @@ fn network(input: &Input, w: &mut Walk) -> Vec<Finding> {
         out.push(crit(
             Rule::GatewayUnreachable,
             FaultDomain::Lan,
-            "Gateway unreachable: Wi-Fi or LAN problem".into(),
+            "Your router isn't answering".into(),
         ));
         return out;
     }
@@ -369,7 +399,14 @@ fn network(input: &Input, w: &mut Walk) -> Vec<Finding> {
         w.checked(
             unstable,
             "Local network steady",
-            format!("{gw_name} {} lost; 5% or more is unstable", pct(gw_loss)),
+            if ignores_ping && gw_loss >= LOSS_WARN {
+                format!(
+                    "{gw_name} {} lost, but pings through it arrive: it ignores its own",
+                    pct(gw_loss)
+                )
+            } else {
+                format!("{gw_name} {} lost; 5% or more is unstable", pct(gw_loss))
+            },
         );
     }
     if unstable {
@@ -387,7 +424,10 @@ fn network(input: &Input, w: &mut Walk) -> Vec<Finding> {
             } else {
                 Severity::Warn
             },
-            headline: format!("Local network unstable: gateway losing {}", pct(gw_loss)),
+            headline: format!(
+                "Losing {} of packets on the way to your router",
+                pct(gw_loss)
+            ),
         });
     }
     // Plain HTTP, which a portal can intercept; nothing else implies one (spec
@@ -413,7 +453,7 @@ fn network(input: &Input, w: &mut Walk) -> Vec<Finding> {
         out.push(warn(
             Rule::CaptivePortal,
             FaultDomain::CaptivePortal,
-            "Sign-in page is blocking the internet".into(),
+            "This network wants you to sign in".into(),
         ));
         return out;
     }
@@ -458,9 +498,9 @@ fn network(input: &Input, w: &mut Walk) -> Vec<Finding> {
                 Rule::Ipv6Broken,
                 blame,
                 if vpn {
-                    "IPv6 broken; IPv4 works: VPN has no IPv6 route"
+                    "Your VPN doesn't carry IPv6; IPv4 works"
                 } else {
-                    "IPv6 broken; IPv4 works: ISP or router IPv6 problem"
+                    "IPv6 is broken here; IPv4 works"
                 }
                 .into(),
             ));
@@ -470,9 +510,9 @@ fn network(input: &Input, w: &mut Walk) -> Vec<Finding> {
                 Rule::Ipv4Broken,
                 blame,
                 if vpn {
-                    "IPv4 broken; IPv6 works: VPN has no IPv4 route"
+                    "Your VPN doesn't carry IPv4; IPv6 works"
                 } else {
-                    "IPv4 broken; IPv6 works: ISP or router IPv4 problem"
+                    "IPv4 is broken here; IPv6 works"
                 }
                 .into(),
             ));
@@ -533,7 +573,7 @@ fn network(input: &Input, w: &mut Walk) -> Vec<Finding> {
                 lost_past(best_m)
             ),
         );
-        let icmp = |m: &&M| matches!(m.role, Role::IcmpIp4 | Role::IcmpIp6);
+        let icmp = |m: &&M| is_icmp(m);
         let icmp_lost = internet
             .iter()
             .filter(icmp)
@@ -543,12 +583,6 @@ fn network(input: &Input, w: &mut Walk) -> Vec<Finding> {
             .any(|m| !icmp(&m) && m.stat.loss < LOSS_WARN);
         let any_icmp = internet.iter().any(|m| icmp(&m));
         let any_https = internet.iter().any(|m| !icmp(&m));
-        // Without a measured Gateway (none found, or the OS denied local network access) the LAN can't be cleared.
-        let gw = if gateway.is_empty() || unstable {
-            ""
-        } else {
-            "Gateway OK, "
-        };
         let icmp_detail = format!(
             "ICMP: {}; HTTPS: {}",
             names(internet.iter().copied().filter(|m| icmp(&m)), &lost),
@@ -568,29 +602,26 @@ fn network(input: &Input, w: &mut Walk) -> Vec<Finding> {
             out.push(crit(
                 Rule::InternetUnreachable,
                 FaultDomain::Vpn,
-                "Internet unreachable through VPN: VPN or its exit problem".into(),
+                "No internet through your VPN".into(),
             ));
         } else if unreachable {
-            let headline = if gateway.is_empty() {
-                "Internet unreachable, gateway not measured: ISP or WAN problem".into()
-            } else if unstable {
-                "Internet unreachable past the gateway: ISP or WAN problem".into()
-            } else {
-                "Gateway OK, internet unreachable: ISP or WAN problem".into()
-            };
-            out.push(crit(Rule::InternetUnreachable, FaultDomain::Isp, headline));
+            out.push(crit(
+                Rule::InternetUnreachable,
+                FaultDomain::Isp,
+                "No internet from your provider".into(),
+            ));
         } else if any_icmp && icmp_lost && tcp_ok {
             out.push(if vpn {
                 warn(
                     Rule::IcmpFiltered,
                     FaultDomain::Vpn,
-                    "ICMP blocked; TCP gets through: VPN filters ping".into(),
+                    "Your VPN blocks ping; the web works".into(),
                 )
             } else {
                 warn(
                     Rule::IcmpFiltered,
                     FaultDomain::IcmpFiltering,
-                    "ICMP blocked; TCP gets through: something filters ping".into(),
+                    "This network blocks ping; the web works".into(),
                 )
             });
         } else if let Some(bad) = internet
@@ -624,19 +655,11 @@ fn network(input: &Input, w: &mut Walk) -> Vec<Finding> {
                 } else {
                     Severity::Warn
                 };
-                let headline = if vpn {
-                    format!(
-                        "{} losing {} through VPN: VPN or its exit problem",
-                        bad.probe.named(),
-                        pct(bad.stat.loss)
-                    )
-                } else {
-                    format!(
-                        "{gw}{} losing {}: ISP problem",
-                        bad.probe.named(),
-                        pct(bad.stat.loss)
-                    )
-                };
+                let headline = format!(
+                    "Your {} is losing {} of packets",
+                    if vpn { "VPN" } else { "provider" },
+                    pct(bad.stat.loss)
+                );
                 out.push(Finding {
                     rule: Some(Rule::IspLoss),
                     domain: blame,
@@ -664,10 +687,10 @@ fn network(input: &Input, w: &mut Walk) -> Vec<Finding> {
                     Rule::RemoteLoss,
                     FaultDomain::Remote,
                     format!(
-                        "{} losing {}, {} fine: problem is on their side",
-                        bad.probe.named(),
+                        "{} is losing {}; {} is fine",
+                        bad.probe.host(),
                         pct(bad.stat.loss),
-                        good.probe.named()
+                        good.probe.host()
                     ),
                 ));
             } else {
@@ -705,14 +728,10 @@ fn network(input: &Input, w: &mut Walk) -> Vec<Finding> {
             Some(ms) if r.stat.loss < 0.3 => format!("slow ({ms:.0} ms)"),
             _ => format!("losing {}", pct(r.stat.loss)),
         };
-        let suffix = match role(Role::DirectDns).filter(|d| !dns_bad(d)) {
-            Some(d) => format!("; {} answers fine", d.probe.named()),
-            None => String::new(),
-        };
         out.push(warn(
             Rule::Dns,
             FaultDomain::Dns,
-            format!("Your DNS server is {what}{suffix}"),
+            format!("Your DNS server is {what}"),
         ));
     }
     out

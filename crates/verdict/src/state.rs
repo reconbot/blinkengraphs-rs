@@ -27,7 +27,7 @@ impl State {
                 Rule::Resuming,
                 FaultDomain::Paused,
                 Severity::Ok,
-                "Resuming measurements",
+                "Taking measurements",
             ),
             State::Offline(headline) => (
                 Rule::Offline,
@@ -39,7 +39,7 @@ impl State {
                 Rule::Checking,
                 FaultDomain::Checking,
                 Severity::Ok,
-                "Checking the network",
+                "Taking measurements",
             ),
         };
         Some(Finding {

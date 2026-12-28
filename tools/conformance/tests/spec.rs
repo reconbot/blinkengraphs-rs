@@ -608,6 +608,11 @@ fn every_spec_theme_is_offered_with_its_colors_and_style() {
                 .to_string()
         })
         .collect();
+    // A shipped Theme that draws as a CRT is offered only where the effect is drawn.
+    ids.retain(|id| {
+        let crt = &load(&format!("tokens/themes/{id}.tokens.json"))["style"]["crt"]["$value"];
+        crt.as_f64().unwrap_or(0.0) == 0.0
+    });
     ids.sort();
     let mut offered: Vec<String> = Preset::ALL
         .iter()
@@ -1285,13 +1290,8 @@ fn records() {
     }
 }
 
-/// The Path of these Probes, with each stop checked against `want`.
-fn check_path(
-    label: &str,
-    members: &[verdict::Member],
-    tables: &[(Role, Vec<verdict::path::Hop>)],
-    want: &[Value],
-) -> verdict::path::Path {
+/// Each stop of a Path checked against `want`.
+fn check_stops(label: &str, stops: &[verdict::path::Stop], want: &[Value]) {
     use verdict::path;
     let kind = |k: path::Kind| match k {
         path::Kind::Device => "device",
@@ -1304,9 +1304,8 @@ fn check_path(
         verdict::Severity::Warn => "warn",
         verdict::Severity::Crit => "crit",
     };
-    let got = path::of(members, tables).unwrap_or_else(|| panic!("{label} has a Path"));
-    assert_eq!(got.stops.len(), want.len(), "{label} stops");
-    for (g, w) in got.stops.iter().zip(want) {
+    assert_eq!(stops.len(), want.len(), "{label} stops");
+    for (g, w) in stops.iter().zip(want) {
         let label = format!("{label} {}", w["stop"]);
         assert_eq!(kind(g.kind), w["stop"], "{label}");
         assert_eq!(severity(g.severity), w["severity"], "{label} severity");
@@ -1325,11 +1324,10 @@ fn check_path(
             "{label} rtt"
         );
         assert!(
-            close(g.stat.map(|s| s.loss), w["loss"].as_f64()),
+            close(g.stat.and_then(|s| s.loss), w["loss"].as_f64()),
             "{label} loss"
         );
     }
-    got
 }
 
 fn path_hops(v: &Value) -> Vec<verdict::path::Hop> {
@@ -1348,23 +1346,24 @@ fn path_hops(v: &Value) -> Vec<verdict::path::Hop> {
 #[test]
 fn path() {
     for (name, v) in vectors("path") {
-        let member = |role, url: &str, v: &Value| {
-            (!v.is_null()).then(|| verdict::Member {
-                role,
-                probe: url.parse().unwrap(),
-                stat: stat(v),
+        let read = |v: &Value| {
+            (!v.is_null()).then(|| {
+                let s = stat(v);
+                verdict::path::Stat {
+                    rtt_ms: s.rtt_ms,
+                    loss: Some(s.loss),
+                }
             })
         };
-        let members: Vec<_> = [
-            member(Role::Gateway, "icmp://gateway", &v["gateway"]),
-            member(Role::IcmpIp4, "icmp://1.1.1.1", &v["target"]),
-        ]
-        .into_iter()
-        .flatten()
-        .collect();
-        let tables = [(Role::TraceIp4, path_hops(&v["hops"]))];
+        let hops = path_hops(&v["hops"]);
+        let stops = verdict::path::stops(
+            read(&v["gateway"]),
+            read(&v["target"]).unwrap(),
+            v["local"].as_bool().unwrap_or(false),
+            Some(&hops),
+        );
         let want = v["expected"].as_array().unwrap();
-        check_path(&format!("path/{name}"), &members, &tables, want);
+        check_stops(&format!("path/{name}"), &stops, want);
     }
 }
 
@@ -1398,9 +1397,45 @@ fn path_inputs() {
             None => assert_eq!(verdict::path::of(&members, &tables), None, "{label}"),
             Some(want) => {
                 let stops = want["stops"].as_array().unwrap();
-                let got = check_path(&label, &members, &tables, stops);
+                let got = verdict::path::of(&members, &tables)
+                    .unwrap_or_else(|| panic!("{label} has a Path"));
+                check_stops(&label, &got.stops, stops);
                 assert_eq!(got.target.to_string(), want["target"], "{label} target");
             }
         }
+    }
+}
+
+#[test]
+fn reference_hosts() {
+    let mut d = config::defaults::get().diagnostics;
+    for c in load("vectors/reference-hosts/hosts.json")["cases"]
+        .as_array()
+        .unwrap()
+    {
+        // A Monitor App has no Chosen Target.
+        if !c["chosen_target"].is_null() {
+            continue;
+        }
+        let role: Role = serde_json::from_value(c["role"].clone()).unwrap();
+        d.member_mut(role).row.url = c["url"].as_str().unwrap().parse().unwrap();
+        let got: Vec<String> = d
+            .standing(d.member(role))
+            .iter()
+            .map(|r| r.url.to_string())
+            .collect();
+        assert_eq!(json!(got), c["expected"], "{}", c["description"]);
+    }
+    for c in load("vectors/reference-hosts/judged.json")["cases"]
+        .as_array()
+        .unwrap()
+    {
+        let got = verdict::judged(c["hosts"].as_array().unwrap(), |h| opt(&h["stat"]["loss"]));
+        assert_eq!(
+            got.map_or(&Value::Null, |h| &h["url"]),
+            &c["expected"],
+            "{}",
+            c["description"]
+        );
     }
 }
