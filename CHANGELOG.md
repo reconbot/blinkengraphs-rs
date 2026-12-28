@@ -1,5 +1,21 @@
 # Changelog
 
+## [6.0.0](https://github.com/reconbot/blinkengraphs-rs/compare/v5.1.0...v6.0.0) (2026-12-28)
+
+
+### ⚠ BREAKING CHANGES
+
+* `cli` is `run` alone. `Cmd`, `data` and `text`, the `ipc` crate, `meters::status` and `[cli.probe]` in the config served the commands that asked a desktop app.
+
+### Features
+
+* `domain` lists the hostnames that public certificates name ([#42](https://github.com/reconbot/blinkengraphs-rs/issues/42)) ([e4bffac](https://github.com/reconbot/blinkengraphs-rs/commit/e4bffacc30f967bb8cb2e721a26ff27bfe5fe6d9))
+
+
+### Bug Fixes
+
+* `--log` takes any file name, and the older commands are gone ([#38](https://github.com/reconbot/blinkengraphs-rs/issues/38)) ([9c926dd](https://github.com/reconbot/blinkengraphs-rs/commit/9c926dd6812080cb1b314d6294f19d95bada67de))
+
 ## [5.1.0](https://github.com/reconbot/blinkengraphs-rs/compare/v5.0.0...v5.1.0) (2026-12-28)
 
 
