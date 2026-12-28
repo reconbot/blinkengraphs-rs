@@ -9,7 +9,8 @@ use std::net::IpAddr;
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Stat {
     pub rtt_ms: Option<f32>,
-    pub loss: f32,
+    /// `None` for a Gateway that ignores ping: its loss says nothing about the way through it.
+    pub loss: Option<f32>,
 }
 
 /// One row of a hop table, as far as the Path reads it.
@@ -58,7 +59,7 @@ pub fn of(members: &[Member], tables: &[(Role, Vec<Hop>)]) -> Option<Path> {
     };
     let stat = |m: &Member| Stat {
         rtt_ms: m.stat.rtt_ms,
-        loss: m.stat.loss,
+        loss: Some(m.stat.loss),
     };
     let target = member(Role::is_internet)?;
     let gateway = member(|r| r == Role::Gateway).map(stat);
@@ -67,15 +68,22 @@ pub fn of(members: &[Member], tables: &[(Role, Vec<Hop>)]) -> Option<Path> {
         .find_map(|r| tables.iter().find(|(t, h)| *t == r && !h.is_empty()));
     Some(Path {
         target: target.probe.clone(),
-        stops: stops(gateway, stat(target), hops.map(|(_, h)| h.as_slice())),
+        stops: stops(
+            gateway,
+            stat(target),
+            false,
+            hops.map(|(_, h)| h.as_slice()),
+        ),
     })
 }
 
-fn stops(gateway: Option<Stat>, target: Stat, hops: Option<&[Hop]>) -> Vec<Stop> {
+/// The stops alone, for a target that is no Diagnostics member. `local`: the target is on this network, so the way to it needn't pass the Gateway. No Internet
+/// member is; a Check-up App's target can be.
+pub fn stops(gateway: Option<Stat>, target: Stat, local: bool, hops: Option<&[Hop]>) -> Vec<Stop> {
     let stop = |kind, stat: Stat, hop| Stop {
         kind,
         stat: Some(stat),
-        severity: severity(stat.loss),
+        severity: severity(stat.loss.unwrap_or(0.0)),
         hop,
     };
     let mut out = vec![Stop {
@@ -84,8 +92,19 @@ fn stops(gateway: Option<Stat>, target: Stat, hops: Option<&[Hop]>) -> Vec<Stop>
         severity: Severity::Ok,
         hop: None,
     }];
-    out.extend(gateway.map(|g| stop(Kind::Gateway, g, None)));
-    let losing = target.loss > 0.0;
+    let far = target.loss.unwrap_or(0.0);
+    out.extend(gateway.map(|mut g| {
+        g.loss = g.loss.filter(|near| {
+            let arrives = if *near >= 1.0 {
+                far < 0.5
+            } else {
+                far < (near / 2.0).min(0.05)
+            };
+            local || !arrives
+        });
+        stop(Kind::Gateway, g, None)
+    }));
+    let losing = far > 0.0;
     if let Some(h) = hops.and_then(|h| isp_hop(h, losing)) {
         // Loss at a middle hop that the target doesn't share is the router rate-limiting
         // replies to traces, not loss on the path (RFC 4443 §2.4(f) allows it).
@@ -94,7 +113,7 @@ fn stops(gateway: Option<Stat>, target: Stat, hops: Option<&[Hop]>) -> Vec<Stop>
             Kind::Isp,
             Stat {
                 rtt_ms: h.p95_ms,
-                loss,
+                loss: Some(loss),
             },
             Some(h),
         ));
@@ -116,7 +135,7 @@ pub fn severity(loss: f32) -> Severity {
 /// The first hop past the home network, short of the table's last row (the host, or the
 /// farthest TTL tried): the first with a public address, or a CGNAT one, which the ISP runs.
 /// While the target loses, the first from there on that loses too, so the stop shows where the
-/// loss starts, as the Verdict's "ISP problem" says, rather than a clean edge router ahead of it.
+/// loss starts, as the Verdict's provider Finding says, rather than a clean edge router ahead of it.
 fn isp_hop(hops: &[Hop], target_losing: bool) -> Option<Hop> {
     let candidates = &hops[..hops.len().saturating_sub(1)];
     let first = candidates.iter().position(|h| match h.addr {
@@ -127,7 +146,11 @@ fn isp_hop(hops: &[Hop], target_losing: bool) -> Option<Hop> {
         None => false,
     })?;
     let lossy = target_losing
-        .then(|| candidates[first..].iter().find(|h| h.loss > 0.0))
+        .then(|| {
+            candidates[first..]
+                .iter()
+                .find(|h| h.addr.is_some() && h.loss > 0.0)
+        })
         .flatten();
     lossy.or(candidates.get(first)).copied()
 }
