@@ -820,3 +820,32 @@ fn through_a_vpn_the_path_s_gateway_is_the_carrying_link_s() {
         .collect();
     assert_eq!(rtts, [None, Some(2.0), Some(30.0)]);
 }
+
+#[test]
+fn one_reference_host_answering_is_the_internet_and_the_path_keeps_the_members_own() {
+    let wifi = link(2, "Wi-Fi", true);
+    let mut h = History::open_at(None, Config::default().history_limits(), 0.0, false);
+    let own = icmp_1111();
+    let other: model::Probe = "icmp://8.8.8.8".parse().unwrap();
+    for t in AT - 20..AT {
+        let r = |p: &model::Probe, rtt| model::ProbeResult {
+            probe: p.clone(),
+            at: t,
+            rtt_ms: rtt,
+        };
+        h.record_round(Some(&wifi.id), &[r(&own, None), r(&other, Some(12.0))], &[]);
+    }
+    h.set_followed(Some(wifi.id.clone()), AT);
+    let c = Config::default();
+    let links = [wifi];
+    let (members, _) = verdict_members(&h, &c, &links, AT);
+    let icmp: Vec<_> = members
+        .iter()
+        .filter(|m| m.role == Role::IcmpIp4)
+        .map(|m| (&m.probe, m.stat.loss))
+        .collect();
+    assert_eq!(icmp, [(&other, 0.0)]);
+    assert_eq!(path(&h, &c, &links, AT).unwrap().target, own);
+    assert_eq!(c.probe_name(&other), "Google IPv4");
+    assert!(!c.line_probes().contains(&other));
+}

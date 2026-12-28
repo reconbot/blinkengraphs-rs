@@ -384,6 +384,15 @@ pub struct Member {
     pub row: Row,
 }
 
+/// A host known to answer, which shows whether the internet works (spec `rules/probe-group.md`,
+/// Reference Hosts).
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+pub struct ReferenceHost {
+    pub name: String,
+    pub ip4: std::net::Ipv4Addr,
+    pub ip6: std::net::Ipv6Addr,
+}
+
 /// The built-in group the Verdict reads.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Diagnostics {
@@ -392,6 +401,9 @@ pub struct Diagnostics {
     /// The Followed Adapter: `auto` follows the default route, an adapter name pins it.
     pub via: String,
     pub members: Vec<Member>,
+    /// The spec's, never saved: loading a config takes the current ones.
+    #[serde(default, skip_serializing)]
+    pub reference_hosts: Vec<ReferenceHost>,
 }
 
 impl Diagnostics {
@@ -407,6 +419,37 @@ impl Diagnostics {
             .iter_mut()
             .find(|m| m.role == role)
             .expect("every role has a member")
+    }
+
+    /// Who stands for `m`: its own row, then for an Internet member the first Reference Host that
+    /// isn't its own, so one host's outage is not the internet's.
+    pub fn standing(&self, m: &Member) -> Vec<Row> {
+        let mut out = vec![m.row.clone()];
+        if m.role.is_internet() {
+            out.extend(self.reference_hosts.iter().find_map(|h| {
+                let (addr, version): (std::net::IpAddr, _) = match m.role.family() {
+                    model::Family::V6 => (h.ip6.into(), "IPv6"),
+                    _ => (h.ip4.into(), "IPv4"),
+                };
+                let host = match addr {
+                    std::net::IpAddr::V6(a) => format!("[{a}]"),
+                    std::net::IpAddr::V4(a) => a.to_string(),
+                };
+                let url: Probe = format!("{}://{host}", m.row.url.scheme.word())
+                    .parse()
+                    .ok()?;
+                (url.target != m.row.url.target).then(|| Row {
+                    url,
+                    options: Options {
+                        label: Some(format!("{} {version}", h.name)),
+                        graph: Some(vec![]),
+                        meter: Some(vec![]),
+                        ..m.row.options.clone()
+                    },
+                })
+            }));
+        }
+        out
     }
 
     /// The pinned adapter, or `None` to follow the default route.
@@ -439,6 +482,7 @@ impl Diagnostics {
             out.push(m);
         }
         self.members = out;
+        self.reference_hosts = defaults.reference_hosts.clone();
     }
 }
 
@@ -661,14 +705,14 @@ impl Config {
         let d = &self.diagnostics;
         if d.enabled {
             for m in d.members.iter().filter(|m| m.row.enabled()) {
-                let r = &m.row;
-                let probe = r.url.clone().with_via(d.via());
-                add(
-                    probe,
-                    Some(m.role),
-                    r.interval(d.interval_ms),
-                    r.timeout(d.interval_ms, max),
-                );
+                for r in d.standing(m) {
+                    add(
+                        r.url.with_via(d.via()),
+                        Some(m.role),
+                        r.interval(d.interval_ms),
+                        r.timeout(d.interval_ms, max),
+                    );
+                }
             }
         }
         for g in self.groups.iter().filter(|g| g.enabled) {
@@ -698,8 +742,22 @@ impl Config {
     pub fn graphs(&self, p: &Probe, s: Series) -> bool {
         match self.row(p) {
             Some(r) => r.graph().contains(&s),
-            None => Row::new(p.clone()).graph().contains(&s),
+            None => self
+                .reference(p)
+                .unwrap_or_else(|| Row::new(p.clone()))
+                .graph()
+                .contains(&s),
         }
+    }
+
+    /// The row of a Reference Host that stands beside a member, which no group lists.
+    fn reference(&self, p: &Probe) -> Option<Row> {
+        let d = &self.diagnostics;
+        let bare = p.with_via(None);
+        d.members
+            .iter()
+            .flat_map(|m| d.standing(m).into_iter().skip(1))
+            .find(|r| r.url == bare)
     }
 
     fn series(&self, section: Section, pick: fn(&Row) -> Vec<Series>) -> Vec<(Probe, Series)> {
@@ -746,8 +804,10 @@ impl Config {
     /// A Probe's name in the Panel: its row's label, else its host.
     pub fn probe_name(&self, p: &Probe) -> String {
         self.row(p)
-            .map(Row::label)
-            .unwrap_or_else(|| Row::new(p.clone()).label())
+            .cloned()
+            .or_else(|| self.reference(p))
+            .unwrap_or_else(|| Row::new(p.clone()))
+            .label()
     }
 
     /// The Probes that draw a latency line, in config order, as Diagnostics runs its members.
