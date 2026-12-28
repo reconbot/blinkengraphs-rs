@@ -1,5 +1,16 @@
 # Changelog
 
+## [5.1.0](https://github.com/reconbot/blinkengraphs-rs/compare/v5.0.0...v5.1.0) (2026-12-28)
+
+
+### Features
+
+* the command line's network code on macOS ([#36](https://github.com/reconbot/blinkengraphs-rs/issues/36)) ([0b7fc20](https://github.com/reconbot/blinkengraphs-rs/commit/0b7fc20019661494452c3c69905d43a9d4d90a66))
+* the command line's words and help, by the spec's vectors ([#32](https://github.com/reconbot/blinkengraphs-rs/issues/32)) ([6832b98](https://github.com/reconbot/blinkengraphs-rs/commit/6832b9869222e21eb36d361e359f1ce9e63fb377))
+* the connections behind the lookups, and the speed test ([#33](https://github.com/reconbot/blinkengraphs-rs/issues/33)) ([b12cf7f](https://github.com/reconbot/blinkengraphs-rs/commit/b12cf7f04df1947453e8c590b77ede8899648ea7))
+* the ten commands of the command line ([#35](https://github.com/reconbot/blinkengraphs-rs/issues/35)) ([7f77a8c](https://github.com/reconbot/blinkengraphs-rs/commit/7f77a8cd368accb7c52fda085f984c40a60b8b46))
+* what a website was made with, brand logos and the email headline, tested against the spec's vectors ([#30](https://github.com/reconbot/blinkengraphs-rs/issues/30)) ([ea46f57](https://github.com/reconbot/blinkengraphs-rs/commit/ea46f5794705cd74c5ba69f3041a6639c102a0c1))
+
 ## [5.0.0](https://github.com/reconbot/blinkengraphs-rs/compare/v4.1.0...v5.0.0) (2026-12-28)
 
 
