@@ -3,6 +3,7 @@
 use crate::{Checks, Exchange, Question, Record, RecordType, Reply, Value, host_name};
 use serde::Serialize;
 use std::collections::{BTreeSet, HashSet};
+use std::net::IpAddr;
 
 /// What one of a domain's name servers said when asked directly for the zone's SOA record.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -108,7 +109,11 @@ pub struct Spread {
 #[serde(tag = "outcome", rename_all = "kebab-case")]
 pub enum SpreadOutcome {
     Same,
-    Different { differences: Vec<Difference> },
+    /// `Same` but for A or AAAA sets that are each a few addresses of one large pool.
+    Pool,
+    Different {
+        differences: Vec<Difference>,
+    },
     Unanswered,
 }
 
@@ -146,25 +151,29 @@ impl Spread {
         }
         let ask = |address: &str| {
             let mut differences: Vec<Difference> = vec![];
-            let mut heard = false;
+            let (mut heard, mut pool) = (false, false);
             for (kind, own) in &truth {
                 let reply = exchange(address, &Question::recursive(name, *kind));
                 let Some(reply) = reply.filter(Reply::is_answer) else {
                     continue;
                 };
                 heard = true;
-                if let Some(d) = difference(name, *kind, own, &reply)
-                    // An alias is answered with for every type, so it would be told of four times.
-                    && !(differences.iter())
-                        .any(|t| t.resolver == d.resolver && t.servers == d.servers)
-                {
+                let Some(d) = difference(name, *kind, own, &reply) else {
+                    continue;
+                };
+                // An alias is answered with for every type, so it would be told of four times.
+                let told = |t: &Difference| t.resolver == d.resolver && t.servers == d.servers;
+                if d.is_pool() {
+                    pool = true;
+                } else if !differences.iter().any(told) {
                     differences.push(d);
                 }
             }
-            match (heard, differences.is_empty()) {
-                (false, _) => SpreadOutcome::Unanswered,
-                (true, true) => SpreadOutcome::Same,
-                (true, false) => SpreadOutcome::Different { differences },
+            match (heard, differences.is_empty(), pool) {
+                (false, ..) => SpreadOutcome::Unanswered,
+                (true, false, _) => SpreadOutcome::Different { differences },
+                (true, true, true) => SpreadOutcome::Pool,
+                (true, true, false) => SpreadOutcome::Same,
             }
         };
         let spread = Checks::get().resolvers.iter().map(|r| Spread {
@@ -172,6 +181,24 @@ impl Spread {
             outcome: ask(&r.address),
         });
         Some(spread.collect())
+    }
+}
+
+impl Difference {
+    /// A large network gives each question a few of a site's addresses, all in the same networks:
+    /// a /24 or a /48, about the smallest the internet routes.
+    fn is_pool(&self) -> bool {
+        let networks = |addresses: &[String]| -> Option<HashSet<Vec<u8>>> {
+            let network = |a: &String| match a.parse().ok()? {
+                IpAddr::V4(a) => Some(a.octets()[..3].to_vec()),
+                IpAddr::V6(a) => Some(a.octets()[..6].to_vec()),
+            };
+            addresses.iter().map(network).collect()
+        };
+        matches!(self.kind, RecordType::A | RecordType::Aaaa)
+            && self.resolver.len() > 1
+            && self.servers.len() > 1
+            && networks(&self.resolver).is_some_and(|n| Some(n) == networks(&self.servers))
     }
 }
 

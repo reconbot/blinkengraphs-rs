@@ -408,6 +408,11 @@ impl Domain {
                 SpreadOutcome::Same => {
                     page.check(Level::Fine, &s.resolver, "Same as the name servers");
                 }
+                SpreadOutcome::Pool => page.check(
+                    Level::Fine,
+                    &s.resolver,
+                    "Other addresses, from the same pool as the name servers'",
+                ),
                 SpreadOutcome::Unanswered => page.check(Level::Unknown, &s.resolver, "No answer"),
                 SpreadOutcome::Different { differences } => {
                     differs = true;
@@ -576,17 +581,31 @@ fn page_part(page: &web::FrontPage) -> Json {
     }
 }
 
+/// Only the values one side has and the other lacks: a site can have dozens in common.
 fn difference(d: &Difference) -> String {
-    let list = |values: &[String]| match values {
-        [] => "nothing".into(),
-        some => listed(some, LISTED),
+    let only = |these: &[String], those: &[String]| {
+        let mut only: Vec<String> = these.to_vec();
+        only.retain(|v| !those.contains(v));
+        only.sort();
+        only.dedup();
+        (!only.is_empty()).then(|| listed(&only, 2))
+    };
+    let (extra, missing) = (only(&d.resolver, &d.servers), only(&d.servers, &d.resolver));
+    let says = match (extra, missing) {
+        (Some(e), Some(m)) => format!("says {e}, the name servers say {m}"),
+        (Some(e), None) if d.servers.is_empty() => {
+            format!("says {e}, the name servers say nothing")
+        }
+        (Some(e), None) => format!("also says {e}"),
+        (None, Some(m)) if d.resolver.is_empty() => {
+            format!("says nothing, the name servers say {m}")
+        }
+        (None, m) => format!("leaves out {}", m.unwrap_or_default()),
     };
     let kept = d.ttl.map(|s| format!(". It may keep that for {s} s"));
     format!(
-        "{}: says {}, the name servers say {}{}",
+        "{}: {says}{}",
         mode::spelled(&d.kind).to_uppercase(),
-        list(&d.resolver),
-        list(&d.servers),
         kept.unwrap_or_default()
     )
 }
@@ -858,6 +877,33 @@ mod tests {
             }),
             ..Domain::default()
         }
+    }
+
+    #[test]
+    fn a_difference_is_told_short() {
+        let told = |resolver: &[&str], servers: &[&str], ttl| {
+            let owned = |v: &[&str]| v.iter().map(|s| s.to_string()).collect();
+            difference(&Difference {
+                kind: RecordType::A,
+                resolver: owned(resolver),
+                servers: owned(servers),
+                ttl,
+            })
+        };
+        assert_eq!(
+            told(&["4", "3", "2", "1", "same"], &["9", "same"], Some(60)),
+            "A: says 1, 2 and 2 more, the name servers say 9. It may keep that for 60 s"
+        );
+        assert_eq!(told(&["1", "2"], &["1"], None), "A: also says 2");
+        assert_eq!(told(&["1"], &["1", "2"], None), "A: leaves out 2");
+        assert_eq!(
+            told(&[], &["1"], None),
+            "A: says nothing, the name servers say 1"
+        );
+        assert_eq!(
+            told(&["1"], &[], None),
+            "A: says 1, the name servers say nothing"
+        );
     }
 
     #[test]
