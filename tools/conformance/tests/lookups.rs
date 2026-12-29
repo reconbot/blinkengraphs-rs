@@ -4,6 +4,7 @@
 use lookups::*;
 use serde_json::{Map, Value as Json, json};
 use std::collections::HashMap;
+use std::net::IpAddr;
 
 fn load(name: &str) -> Json {
     let path = format!(
@@ -172,11 +173,17 @@ fn reply(q: &Question, j: &Json) -> Option<Reply> {
     m[3] = if flag("authentic") { 0x20 } else { 0 } | j["code"].as_u64().unwrap() as u8;
     m[7] = records.len() as u8;
     for r in records {
-        let text = s(r, "value").as_bytes();
-        m.extend([0xC0, 12, 0, kind(s(r, "type")) as u8, 0, 1, 0, 0, 0]);
-        m.extend([r["ttl"].as_u64().unwrap() as u8, 0]);
-        m.extend([text.len() as u8 + 1, text.len() as u8]);
-        m.extend(text);
+        let (kind, text) = (kind(s(r, "type")), s(r, "value"));
+        let data = match kind {
+            RecordType::A | RecordType::Aaaa => match text.parse().unwrap() {
+                IpAddr::V4(a) => a.octets().to_vec(),
+                IpAddr::V6(a) => a.octets().to_vec(),
+            },
+            _ => [&[text.len() as u8], text.as_bytes()].concat(),
+        };
+        m.extend([0xC0, 12, 0, kind as u8, 0, 1, 0, 0, 0]);
+        m.extend([r["ttl"].as_u64().unwrap() as u8, 0, data.len() as u8]);
+        m.extend(data);
     }
     Some(Reply::read(&m, 7).unwrap())
 }
