@@ -1,5 +1,12 @@
 # Changelog
 
+## [8.0.1](https://github.com/reconbot/blinkengraphs-rs/compare/v8.0.0...v8.0.1) (2026-12-29)
+
+
+### Bug Fixes
+
+* public resolvers don't call one address pool different ([#50](https://github.com/reconbot/blinkengraphs-rs/issues/50)) ([4e4f11b](https://github.com/reconbot/blinkengraphs-rs/commit/4e4f11b5855af9dd61da1bd89c35955d4a7cfb1e))
+
 ## [8.0.0](https://github.com/reconbot/blinkengraphs-rs/compare/v7.0.0...v8.0.0) (2026-12-28)
 
 
